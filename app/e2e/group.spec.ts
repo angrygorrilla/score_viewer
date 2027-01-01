@@ -202,10 +202,10 @@ test("a server that can't read its scores takes none away", async ({ browser }) 
   await open(p, "Swallowtail Jig");
   await button(p, "Back to scores").click();
   await p.route("**/api/sync?*", async (route) => {
-    const r = await route.fetch(), body = await r.json();
-    await route.fulfill({ response: r, json: { ...body, tag: "trouble", rest: body.rest ? { ...body.rest, scores: null, problem: "Google Drive can't be read just now." } : null } });
+    // with no tag the server sends everything, as it would after any change
+    const r = await route.fetch({ url: route.request().url().replace(/tag=\w*/, "tag=") }), body = await r.json();
+    await route.fulfill({ response: r, json: { ...body, tag: "trouble", rest: { ...body.rest, scores: null, problem: "Google Drive can't be read just now." } } });
   });
-  await p.evaluate(() => new Promise<void>((done) => { const r = indexedDB.open("score-viewer"); r.onsuccess = () => { const t = r.result.transaction("settings", "readwrite"); t.objectStore("settings").delete("tag"); t.oncomplete = () => { r.result.close(); done(); }; }; }));
   await expect(p.getByText("Google Drive can't be read just now. Scores already on this device still open.")).toBeVisible({ timeout: 15_000 });
   await open(p, "Swallowtail Jig");
 });
