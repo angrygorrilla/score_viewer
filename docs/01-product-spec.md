@@ -13,8 +13,8 @@ Priorities: **P1** is needed for the first version the group uses. **P2** comes 
 | Bluetooth pedal | Next and back, plus a "press your pedal now" setup screen | Built |
 | Performance mode | Full screen, screen stays awake, drawing locked, no pop-ups | Built |
 | Margin crop | Trim white margins to make the music larger. Display only; the file is unchanged | Built |
-| Offline use | Every score in the current setlist is downloaded ahead of time | Built, for one button that downloads every score |
-| Setlists | Ordered song lists, shared with the group. Next page at the end of a song opens the next song | P1, not built yet |
+| Offline use | Every score in the current setlist is downloaded ahead of time | Built: a setlist's scores download when it is opened, and one button gets every score |
+| Setlists | Songs in playing order, with notes, headings and page ranges. Turning past the last page opens the next song. [More below](#setlists) | Built |
 | Half-page turn | Shows the top of the next page above the bottom of the current one | P2 |
 | Jumps | Tap a repeat, D.S. or coda mark to go to its target page | P2 |
 | Dark mode | Inverted or sepia pages for dim stages | P2 |
@@ -29,6 +29,18 @@ Two behaviours need care:
 
 - On iOS 15.1 and later, arrow keys can [move focus between buttons](https://help.musicnotes.com/hc/en-us/articles/205183375-Hands-Free-PageTurn-Support) instead of turning the page. The reader must capture these keys itself.
 - Holding a pedal down can send repeated key presses. The app ignores repeats until the pedal is released.
+
+## Setlists
+
+| Kind | Who sees it | Who can change it |
+| --- | --- | --- |
+| **Just yours** | Only you, on this device | You |
+| **The group's** | Everyone in the group | Everyone. Only its author or the leader can delete it |
+| **Linked** | Each member, with their own parts | Nobody here: it follows the concert in Band PDF Manager. Anyone can copy it and change the copy |
+
+- Setlists work without the manager, and without a group. With the manager linked, extra ones can be made beside its concerts.
+- A group setlist can only hold the group's scores. Your own can also hold PDFs that are only on your device.
+- Two people can change a group setlist at once. The first change to arrive stands. The other person is told, and their version is kept as their own list.
 
 ## Marking up a score
 
@@ -86,7 +98,7 @@ It opens in three ways:
 2. From the **Sort marks** button on the score, at any time.
 3. From the score list, where each score with unsorted marks says how many.
 
-Once there are setlists, it will wait for the end of the set and cover every song played.
+In a setlist it waits until you leave the set, then goes through each score you marked.
 
 On the screen, the player:
 

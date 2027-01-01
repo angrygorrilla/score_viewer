@@ -14,7 +14,8 @@ flowchart LR
         API --> Lib[Library]
     end
     Lib --> Folder[A folder of PDFs, now]
-    Lib -.-> Manager[Band PDF Manager's<br/>Google Drive, later]
+    Lib -.-> Manager[Band PDF Manager,<br/>later: scores and concerts]
+    API -.->|linked setlists| Manager
 ```
 
 ## Two decisions that changed
@@ -61,6 +62,14 @@ Not built yet. To place a mark at the same bar in every part, each PDF needs a *
 3. Keep the corrected map on the server, so one person does this once per file.
 
 Cuts, repeats, solos and tempo changes could then be shared by bar. Freehand drawings stay with their own file, because the notes around them differ.
+
+## Setlists
+
+`app/src/core/setlists.ts` defines one form for all three kinds, so the same screens show and play them. Yours never leave the device, the group's are stored on the server, and linked ones come from a function the server is given: `linked(member)`.
+
+Marks have one author each, but a group setlist is everyone's, so changes can collide. Each change says which version it was made from. If the group has moved on since, the server refuses it, and the app keeps that person's version as a separate list.
+
+While a set is playing, the songs either side are kept open and the next one's first pages are already drawn.
 
 ## Syncing
 
