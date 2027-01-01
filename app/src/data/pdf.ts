@@ -4,14 +4,34 @@ import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import type { Box } from "../core/marks";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
-// Put there by vite.config.ts. The whole address is needed: pdf.js asks for them from its worker, which is in another
-// folder, and without the decoders in wasm/ scanned pages come out blank
+// What pdf.js needs besides its own code: character maps, standard fonts, and the decoders for scanned pages, without
+// which those come out blank. vite.config.ts puts them there
 const FILES = new URL(`${import.meta.env.BASE_URL}pdfjs/`, location.href).href;
+const FOLDERS: Record<string, string> = { cMapUrl: "cmaps/", standardFontDataUrl: "standard_fonts/", wasmUrl: "wasm/" };
 
-// Loaded when the app starts, not when the first score is opened: by then the group's server may be off, and over home
-// Wi-Fi the browser keeps no copy of the app to fall back on (README.md, "What works over home Wi-Fi")
+// Each is fetched once and then held, so that it is still there when the group's server isn't
+const held = new Map<string, Promise<Uint8Array>>();
+function need(path: string): Promise<Uint8Array> {
+  let file = held.get(path);
+  if (!file) {
+    file = fetch(FILES + path).then(async (r) => {
+      if (!r.ok) throw new Error(`${path} could not be fetched: ${r.status}`);
+      return new Uint8Array(await r.arrayBuffer());
+    });
+    held.set(path, file);
+    file.catch(() => held.delete(path));
+  }
+  return file;
+}
+// the shape pdf.js asks for
+class Files {
+  async fetch({ kind, filename }: { kind: string; filename: string }) { return (await need(FOLDERS[kind] + filename)).slice(); }
+}
+
+// Made ready when the app starts, not when the first score is opened: by then the server may be off, and over home Wi-Fi
+// the browser keeps no copy of the app to fall back on (README.md, "What works over home Wi-Fi")
 const engine = new PDFWorker();
-for (const decoder of ["openjpeg.wasm", "jbig2.wasm"]) void fetch(`${FILES}wasm/${decoder}`).then((r) => r.arrayBuffer()).catch(() => {});
+for (const decoder of ["openjpeg.wasm", "jbig2.wasm"]) void need(`wasm/${decoder}`).catch(() => {});
 
 const MAX_PIXELS = 16e6; // Safari refuses much larger canvases
 const KEEP = 8; // pages
@@ -27,6 +47,8 @@ export class Pdf {
     const doc = await getDocument({
       data: data.slice(0), // pdf.js takes the buffer over
       worker: engine,
+      BinaryDataFactory: Files, useWorkerFetch: false,
+      // pdf.js wants to see addresses for these, and then asks Files for what is in them
       cMapUrl: `${FILES}cmaps/`, standardFontDataUrl: `${FILES}standard_fonts/`, wasmUrl: `${FILES}wasm/`, iccUrl: `${FILES}iccs/`,
     }).promise;
     const pages = await Promise.all(Array.from({ length: doc.numPages }, async (_, i) => {

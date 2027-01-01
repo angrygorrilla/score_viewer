@@ -57,10 +57,8 @@ def create_app(store, library, app_folder=APP, linked=None):
         if not os.path.isfile(os.path.join(app_folder, "index.html")):
             return "The app hasn't been built yet. Run: npm --prefix app install && npm --prefix app run build", 503
         response = send_from_directory(app_folder, path)
-        # files in assets/ have their content's hash in their name. Those in pdfjs/ change only with a new pdf.js, and a
-        # tablet needs them to hand if this server goes off. The rest must be checked each time
-        response.headers["Cache-Control"] = ("max-age=31536000, immutable" if path.startswith("assets/") else
-                                             "max-age=86400" if path.startswith("pdfjs/") else "no-cache")
+        # files in assets/ have their content's hash in their name; the rest must be checked each time
+        response.headers["Cache-Control"] = "max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
         return response
 
     return app
