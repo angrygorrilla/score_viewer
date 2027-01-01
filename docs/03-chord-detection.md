@@ -22,6 +22,12 @@ A [2026 study](https://arxiv.org/pdf/2607.05769) compared recognition systems on
 
 The paper promises data and code on publication. We haven't confirmed that the model itself will be available, or under what licence.
 
+## What exists already
+
+A separate project has chord tools that read scanned tunes and write a chord file for each PDF. The app loads those files: see [the README](../README.md#add-the-chord-files). On the jigs it was tested with, that project reported matching about 73% of its reference chords, or 84% counting chords that share two of three notes. That is good enough to start from, with a person checking.
+
+The tools run on their own, outside this app. One of them, homr, has an AGPL licence, so building it into a hosted service would mean offering users that service's source code. Keeping the tools separate and passing only the chord file avoids tying the app to it.
+
 ## Limits worth knowing
 
 - **A single melody line doesn't determine its chords.** Many harmonies fit the same tune. Detection needs a score with the harmony written out, such as piano, guitar, choir or a full score. On a single part, the tool should say so rather than guess.
@@ -80,12 +86,13 @@ Recognition output doesn't always say where each note sits on the page. Placing 
 
 ## Build order and go/no-go test
 
-1. Manual chord entry in the app.
-2. Chords from MusicXML files.
-3. Experiment: read notes directly from digital PDFs.
-4. Experiment: recognition on scans.
+1. ~~Manual chord entry in the app.~~ Built.
+2. ~~Loading the chord tools' files.~~ Built.
+3. Chords from MusicXML files.
+4. Experiment: read notes directly from digital PDFs.
+5. Running the chord tools from the app, for new scans.
 
-For steps 3 and 4, take 20 scores from the group's own library and have a musician write the correct chords.
+For steps 4 and 5, take 20 scores from the group's own library and have a musician write the correct chords.
 
 | Result | Action |
 | --- | --- |

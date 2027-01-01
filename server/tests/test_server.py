@@ -1,0 +1,182 @@
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from score_server.library import FolderLibrary
+from score_server.main import create_app
+from score_server.store import Store
+
+
+class ServerTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.scores = os.path.join(self.folder.name, "scores")
+        self.write("Jigs/The Cobbler.pdf", b"%PDF-cobbler")
+        self.write("Reels/Red Haired Boy.pdf", b"%PDF-red")
+        self.store = Store(os.path.join(self.folder.name, "db.sqlite3"))
+        self.addCleanup(self.store.close)
+        self.group = self.store.create_group("Band")
+        self.library = FolderLibrary(self.store, self.scores)
+        self.library.LOOK_AGAIN_AFTER = -1  # every time
+        self.http = create_app(self.store, self.library).test_client()
+        self.ann, self.ann_id = self.join("Ann")
+        self.ben, self.ben_id = self.join("Ben")
+        self.lee, self.lee_id = self.join("Lee", self.group["leader_code"])
+
+    def write(self, path, data):
+        full = os.path.join(self.scores, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "wb") as f:
+            f.write(data)
+
+    def join(self, name, code=None):
+        r = self.http.post("/api/join", json={"code": code or self.group["join_code"], "name": name})
+        self.assertEqual(r.status_code, 200, r.json)
+        return {"Authorization": f"Bearer {r.json['token']}"}, r.json["member"]
+
+    def mark(self, author, **changes):
+        return {"id": "m1", "score": "s1", "page": 0, "edition": "e", "author": author, "visibility": "shared", "rev": 1,
+                "device": "d1", "deleted": False, "created": 1, "origin": "hand", "bar": None,
+                "content": {"type": "text", "x": .1, "y": .2, "size": .02, "color": "#112233", "text": "Solo"}, **changes}
+
+    def post(self, as_, *marks):
+        r = self.http.post("/api/marks", json={"marks": list(marks)}, headers=as_)
+        self.assertEqual(r.status_code, 200, r.json)
+        return r.json["refused"]
+
+    def seen(self, as_, since=0):
+        return self.http.get(f"/api/marks?since={since}", headers=as_).json
+
+    def titles(self):
+        return {s["title"]: s["id"] for s in self.http.get("/api/scores", headers=self.ann).json["scores"]}
+
+
+class Members(ServerTest):
+    def test_everything_needs_a_member(self):
+        for path in ("group", "scores", "scores/x/file", "marks"):
+            self.assertEqual(self.http.get(f"/api/{path}").status_code, 401)
+            self.assertEqual(self.http.get(f"/api/{path}", headers={"Authorization": "Bearer nope"}).status_code, 401)
+        self.assertEqual(self.http.post("/api/marks", json={"marks": []}).status_code, 401)
+
+    def test_codes(self):
+        self.assertEqual(self.http.get("/api/group", headers=self.ann).json["role"], "member")
+        leader = self.http.get("/api/group", headers=self.lee).json
+        self.assertEqual((leader["role"], leader["join_code"]), ("leader", self.group["join_code"]))
+        self.assertNotIn("join_code", self.http.get("/api/group", headers=self.ann).json)
+        self.assertEqual([m["name"] for m in leader["members"]], ["Ann", "Ben", "Lee"])
+
+    def test_guessing_codes_is_slowed(self):
+        answers = [self.http.post("/api/join", json={"code": f"WRONG{i}", "name": "X"}).status_code for i in range(12)]
+        self.assertEqual(answers, [403] * 10 + [429] * 2)
+
+    def test_tokens_are_not_stored(self):
+        token = self.ann["Authorization"].split()[1]
+        self.assertNotIn(token, "\n".join(self.store._db.iterdump()))
+
+
+class Marks(ServerTest):
+    def test_a_shared_mark_reaches_the_others(self):
+        self.assertEqual(self.post(self.ann, self.mark(self.ann_id)), {})
+        seen = self.seen(self.ben)
+        self.assertEqual(seen["marks"], [self.mark(self.ann_id)])
+        self.assertEqual(self.seen(self.ben, seen["next"])["marks"], [])
+
+    def test_private_and_unsorted_marks_are_refused_and_not_kept(self):
+        for v in ("private", "unsorted", None, "Shared"):
+            self.assertEqual(self.post(self.ann, self.mark(self.ann_id, visibility=v)), {"m1": "not_shared"})
+        self.assertNotIn("Solo", "\n".join(self.store._db.iterdump()))
+
+    def test_only_the_author_changes_a_mark(self):
+        self.post(self.ann, self.mark(self.ann_id))
+        for author in (self.ann_id, self.ben_id):
+            for deleted in (True, False):
+                self.assertEqual(self.post(self.ben, self.mark(author, rev=9, deleted=deleted)), {"m1": "not_yours"})
+        self.assertEqual(self.post(self.lee, self.mark(self.ann_id, rev=9)), {"m1": "not_yours"})
+        self.assertEqual(self.post(self.ben, self.mark(self.ann_id, id="m2")), {"m2": "not_yours"})
+        self.assertEqual(self.seen(self.ann)["marks"][0]["rev"], 1)
+
+    def test_an_old_version_changes_nothing(self):
+        self.post(self.ann, self.mark(self.ann_id, rev=3, page=3))
+        at = self.seen(self.ann)["next"]
+        self.assertEqual(self.post(self.ann, self.mark(self.ann_id, rev=2, page=2), self.mark(self.ann_id, rev=3, page=3)), {})
+        self.assertEqual(self.seen(self.ann, at)["marks"], [])
+
+    def test_taking_a_mark_back_empties_it(self):
+        self.post(self.ann, self.mark(self.ann_id))
+        self.post(self.ann, self.mark(self.ann_id, rev=2, deleted=True))  # even if its content is sent along
+        seen = self.seen(self.ben)["marks"]
+        self.assertEqual([(m["deleted"], m["content"]) for m in seen], [(True, None)])
+        self.assertNotIn("Solo", self.store._rows("SELECT mark FROM marks")[0]["mark"])
+
+    def test_the_leaders_removal_is_final(self):
+        self.post(self.ann, self.mark(self.ann_id, rev=5))
+        self.assertEqual(self.post(self.lee, self.mark(self.ann_id, rev=1, deleted=True)), {})
+        self.assertEqual(self.post(self.ann, self.mark(self.ann_id, rev=99)), {"m1": "removed"})
+        seen = self.seen(self.ann)["marks"][0]
+        self.assertEqual((seen["removed"], seen["content"], seen["author"]), (True, None, self.ann_id))
+
+    def test_groups_do_not_see_each_other(self):
+        other = self.store.create_group("Other band")
+        zoe, zoe_id = self.join("Zoe", other["join_code"])
+        self.post(self.ann, self.mark(self.ann_id))
+        self.assertEqual(self.seen(zoe)["marks"], [])
+        self.assertEqual(self.post(zoe, self.mark(zoe_id, rev=9)), {})  # the same id, in another group
+        self.assertEqual(self.seen(self.ann)["marks"][0]["author"], self.ann_id)
+        self.assertEqual([m["name"] for m in self.http.get("/api/group", headers=zoe).json["members"]], ["Zoe"])
+
+    def test_malformed_marks_are_refused_one_by_one(self):
+        text = self.mark(self.ann_id)["content"]
+        bad = [dict(rev=0), dict(rev=True), dict(rev=1.5), dict(page=-1), dict(deleted="no"), dict(id="a b"), dict(content=None),
+               dict(content={**text, "type": "video"}), dict(content={**text, "type": ["text"]}), dict(content={**text, "x": "1"}),
+               dict(content={**text, "color": "red;}"}), dict(content={**text, "text": "x" * 501}), dict(content={**text, "size": 9}),
+               dict(content={"type": "stroke", "size": .01, "color": "#000000", "strokes": [[[0, 0]]]}), dict(origin="other")]
+        for b in bad:
+            with self.subTest(b):
+                self.assertEqual(list(self.post(self.ann, self.mark(self.ann_id, **b)).values()), ["invalid"])
+        self.assertEqual(self.post(self.ann, "nonsense", None, self.mark(self.ann_id, id="ok")), {"nonsense": "invalid", "None": "invalid"})
+        self.assertEqual(self.http.post("/api/marks", data=b'{"marks":[{"id":"x","rev":NaN}]}', headers=self.ann, content_type="application/json").status_code, 200)
+        self.assertEqual([m["id"] for m in self.seen(self.ann)["marks"]], ["ok"])
+
+    def test_unknown_fields_are_dropped(self):
+        self.post(self.ann, self.mark(self.ann_id, dirty=True, note="x", content={**self.mark("")["content"], "extra": 1}))
+        self.assertEqual(self.seen(self.ben)["marks"], [self.mark(self.ann_id)])
+
+
+class Library(ServerTest):
+    def test_list_and_open(self):
+        listed = self.http.get("/api/scores", headers=self.ann).json["scores"]
+        self.assertEqual([(s["folder"], s["title"]) for s in listed], [("Jigs", "The Cobbler"), ("Reels", "Red Haired Boy")])
+        r = self.http.get(f"/api/scores/{listed[0]['id']}/file", headers=self.ann)
+        self.assertEqual((r.data, r.headers["X-Edition"]), (b"%PDF-cobbler", listed[0]["edition"]))
+        self.assertEqual(self.http.get("/api/scores/nope/file", headers=self.ann).status_code, 404)
+
+    def test_a_score_keeps_its_id_when_renamed_moved_or_replaced(self):
+        cobbler = self.titles()["The Cobbler"]
+        os.rename(os.path.join(self.scores, "Jigs/The Cobbler.pdf"), os.path.join(self.scores, "Cobbler.pdf"))
+        self.assertEqual(self.titles()["Cobbler"], cobbler)
+        self.write("Cobbler.pdf", b"%PDF-a new edition")
+        self.assertEqual(self.titles()["Cobbler"], cobbler)
+        os.remove(os.path.join(self.scores, "Cobbler.pdf"))
+        self.assertEqual(list(self.titles()), ["Red Haired Boy"])
+        self.write("Cobbler.pdf", b"%PDF-a new edition")
+        self.assertEqual(self.titles()["Cobbler"], cobbler)
+
+    def test_two_copies_are_two_scores(self):
+        self.write("Gig/The Cobbler.pdf", b"%PDF-cobbler")
+        self.assertEqual(len({s["id"] for s in self.http.get("/api/scores", headers=self.ann).json["scores"]}), 3)
+
+    def test_files_outside_the_folder_are_not_served(self):
+        with open(os.path.join(self.folder.name, "secret.pdf"), "wb") as f:
+            f.write(b"%PDF-secret")
+        try:
+            os.symlink(os.path.join(self.folder.name, "secret.pdf"), os.path.join(self.scores, "link.pdf"))
+        except OSError:
+            self.skipTest("no symbolic links here")
+        self.assertEqual(self.http.get(f"/api/scores/{self.titles()['link']}/file", headers=self.ann).status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()
