@@ -10,9 +10,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deploy
 
 
-def plan(what):
+def plan(what, *more):
     with contextlib.redirect_stdout(io.StringIO()):
-        return deploy.main([what, "--project", "p1", "--dry-run"]).commands
+        return deploy.main([what, "--project", "p1", "--dry-run", *more]).commands
 
 
 def find(commands, *words):
@@ -43,6 +43,10 @@ class Plans(unittest.TestCase):
         setup = plan("setup")
         self.assertIn("--delete-protection", find(setup, "databases", "create")[0])
         self.assertTrue(find(setup, "backups", "schedules", "--recurrence=daily"))
+
+    def test_a_restored_database_can_take_over(self):
+        self.assertIn("--database=reader-2", find(plan("setup", "--database", "reader-2"), "backups", "schedules", "--recurrence=daily")[0])
+        self.assertIn("READER_DATABASE=reader-2", " ".join(find(plan("deploy", "--database", "reader-2"), "run", "deploy")[0]))
 
     def test_costs_are_capped(self):
         c = find(plan("deploy"), "run", "deploy")[0]

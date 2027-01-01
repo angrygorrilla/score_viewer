@@ -14,6 +14,11 @@ A sheet music reader for tablets, phones and laptops, where a group shares the m
 
 ## Run it for your group
 
+There are two ways:
+
+- **[On Google Cloud Run](docs/07-hosting.md)**, with the scores in a Google Drive folder. Best for real use: it works from anywhere, and tablets can open the app with no connection.
+- **On a computer at home**, as below. Good for trying it out.
+
 One computer holds the scores and everyone else connects to it. That computer needs [Python 3.11 or newer](https://www.python.org/downloads/) and [Node.js 22](https://nodejs.org/).
 
 **The first time**, in this folder (Windows PowerShell):
@@ -48,7 +53,7 @@ Browsers allow some features only on secure (https) addresses, and a home addres
 | Keeping the screen awake | No: set the tablet not to sleep | Yes |
 | Installing it as an app | Shortcut only | Yes |
 
-For a gig, hosting is the better choice. [Joining it to Band PDF Manager](docs/05-pdf-manager.md) gives you that.
+For a gig, [hosting](docs/07-hosting.md) is the better choice.
 
 ## Try it on your tablets
 
@@ -74,13 +79,18 @@ In the score list, press **Add chord files** and choose the `.json` files from t
 | `app/src/data` | Storage on the device, syncing, undo, PDF drawing |
 | `app/src/ui` | The screens (React) |
 | `server/score_server` | The group's API, as a Flask blueprint, and a small server to run it |
-| `docs` | The plan |
+| `deploy` | Puts it on Google Cloud Run |
+| `docs` | The plan, and the hosting guide |
 
 ```powershell
 npm --prefix app run dev       # the app on http://localhost:5173, with the server running on port 5050
 npm --prefix app test          # rules, syncing and undo
+.venv\Scripts\python -m pip install -r server\requirements-hosted.txt
 .venv\Scripts\python -m unittest discover -s server\tests
+.venv\Scripts\python -m unittest discover -s deploy
 ```
+
+The server tests use SQLite. GitHub runs them again on a Firestore emulator, then builds the container and tries it.
 
 The whole-app tests run the real server with several players in separate browsers, as a computer, an Android tablet and an iPad. They need `npx playwright install chromium webkit` once, in `app`. Add `-- --project=ipad` to run only one of them:
 
@@ -96,3 +106,4 @@ $env:PYTHON = "$PWD\.venv\Scripts\python.exe"; npm --prefix app run e2e
 4. [Roadmap](docs/04-roadmap.md): what is done, what is next, risks and open questions
 5. [Joining Band PDF Manager](docs/05-pdf-manager.md): the integration, and the path to a paid product
 6. [Tablet checklist](docs/06-tablet-checklist.md): what to try on real devices
+7. [Hosting](docs/07-hosting.md): putting it on Google Cloud Run, what it costs, and looking after it

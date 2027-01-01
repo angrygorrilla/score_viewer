@@ -13,7 +13,8 @@ flowchart LR
         API[Group API] <--> Store[(Members and<br/>shared marks)]
         API --> Lib[Library]
     end
-    Lib --> Folder[A folder of PDFs, now]
+    Lib --> Folder[A folder of PDFs,<br/>at home]
+    Lib --> Drive[A shared Google Drive<br/>folder, when hosted]
     Lib -.-> Manager[Band PDF Manager,<br/>later: scores and concerts]
     API -.->|linked setlists| Manager
 ```
@@ -73,7 +74,9 @@ While a set is playing, the songs either side are kept open and the next one's f
 
 ## Syncing
 
-The app sends changes about a second after they are made, and asks for other people's every 10 seconds. The server numbers each change, so a device asks only for what is new since its last number. Anything that can't be sent waits on the device.
+The app sends changes about a second after they are made, and asks for other people's every 10 seconds. The server numbers each change, so a device asks only for what is new since its last number. That is one small request: the scores, members and setlists are sent again only when something in them has changed.
+
+If the server can't read its scores, it says so instead of sending a short list. Otherwise a fault in Google Drive would look like deleted files, and every tablet would delete its copies. Anything that can't be sent waits on the device.
 
 If that isn't quick enough, the server can push changes instead. The marks and rules stay the same.
 
@@ -83,8 +86,10 @@ If that isn't quick enough, the server can push changes instead. The marks and r
 | --- | --- | --- |
 | `api.py` | The group's API, as a Flask blueprint. Checks every mark it is given | No |
 | `who()` | Says which member is asking. Now: a code to join, then a secret kept on the device | Yes, by the manager's Google login |
-| `library.py` | Lists and opens scores. Now: a folder on this computer | Yes, by the manager's Drive files |
-| `store.py` | Members and marks. Now: SQLite | Yes, by Firestore |
+| `library.py`, `drive.py` | List and open scores, from a folder on this computer or a shared Google Drive folder | Yes, by the manager's Drive files |
+| `store.py`, `firestore_store.py` | Members, marks and setlists, in SQLite at home or Firestore when hosted | No |
+| `rules.py` | What a store accepts. Both use it, and both pass the same tests | No |
+| `main.py`, `hosted.py` | Start it at home, or on [Cloud Run](07-hosting.md) | Yes, by the manager's own server |
 
 A score keeps its marks when its file is renamed, moved or replaced by a new edition.
 
@@ -95,5 +100,5 @@ A score keeps its marks when its file is renamed, moved or replaced by a new edi
 ## Known limits
 
 - Someone with a tablet and a phone counts as two members. Private marks don't move between their devices, and shared ones can only be changed on the device that made them. The manager's login fixes this.
-- The server has no https of its own, so some features need hosting: see [the README](../README.md#what-works-over-home-wi-fi).
-- Group and leader codes don't change or expire.
+- At home the server has no https, so some features need [hosting](07-hosting.md).
+- Codes don't expire. When hosted, they can be replaced. Nobody can be removed from a group yet.

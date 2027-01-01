@@ -28,13 +28,13 @@ import urllib.request
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 APIS = ["run", "artifactregistry", "firestore", "secretmanager", "drive", "iam", "iamcredentials", "cloudresourcemanager"]
 REPOSITORY = "angrygorrilla/score_viewer"
+DATABASE = "reader"  # not Band PDF Manager's database: this server can't open that one
 
 
 class Config:
-    def __init__(self, project, region):
-        self.project, self.region = project, region
+    def __init__(self, project, region, database=DATABASE):
+        self.project, self.region, self.database = project, region, database
         self.service = "scores"
-        self.database = "reader"  # not Band PDF Manager's database: this server can't open that one
         self.images = "reader"
         self.admin_key = "reader-admin-key"
         self.account = f"reader-api@{project}.iam.gserviceaccount.com"
@@ -101,6 +101,8 @@ def setup(c, r):
     if not r.exists(["gcloud", "firestore", "databases", "describe", f"--database={c.database}", *p]):
         r.run(["gcloud", "firestore", "databases", "create", f"--database={c.database}", f"--location={c.region}",
                "--type=firestore-native", "--delete-protection", *p])
+    # asked about separately, because a database restored from a backup has no backups of its own yet
+    if not r.run(["gcloud", "firestore", "backups", "schedules", "list", f"--database={c.database}", "--format=value(name)", *p], capture=True):
         r.run(["gcloud", "firestore", "backups", "schedules", "create", f"--database={c.database}",
                "--recurrence=daily", "--retention=14d", *p])
     # nothing searches inside these, and an index of every pen stroke would cost more than the strokes
@@ -219,9 +221,10 @@ def main(argv=None):
     parser.add_argument("--name", help="the new group's name")
     parser.add_argument("--folder", help="the link to its Google Drive folder")
     parser.add_argument("--group", help="a group's ID, from `groups`")
+    parser.add_argument("--database", default=DATABASE, help="only after restoring a backup, which makes a new database")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
-    c, r = Config(args.project, args.region), Runner(args.dry_run)
+    c, r = Config(args.project, args.region, args.database), Runner(args.dry_run)
     need = {"group": ("name", "folder"), "new-codes": ("group",), "folder": ("group", "folder")}.get(args.what, ())
     missing = [f"--{n}" for n in need if not getattr(args, n)]
     if missing:

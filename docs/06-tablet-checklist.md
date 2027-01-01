@@ -34,7 +34,7 @@ This matters most, because it could change how the app is built.
 
 Over home Wi-Fi the app can't stop the screen from sleeping. Set the tablet's own screen timeout to its longest before playing.
 
-## Only once it is hosted with https
+## Only once it is [hosted](07-hosting.md)
 
-- [ ] Add it to the Home Screen and open it from there.
+- [ ] Add it to the Home Screen, open it from there, and then join. Is your name still there the next time you open it?
 - [ ] Turn on airplane mode, close the app completely, and open it again. The setlist should still play. This is the one thing that couldn't be tested for the iPad.

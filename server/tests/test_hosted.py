@@ -1,12 +1,17 @@
 """The hosted server: groups made by deploy.py, and scores from a shared Google Drive folder (a pretend one here)."""
+import contextlib
 import io
 import os
 import re
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(HERE, ".."), os.path.join(HERE, "..", "..", "deploy")]
+import deploy
 import requests
 
 from score_server.drive import DriveLibrary, folder_id
@@ -214,6 +219,44 @@ class Hosted(DriveTest):
         self.assertIn("default-src 'self'", r.headers["Content-Security-Policy"])
         self.assertEqual((r.headers["X-Content-Type-Options"], r.headers["Cache-Control"]), ("nosniff", "no-store"))
         self.assertIn("max-age", r.headers["Strict-Transport-Security"])
+
+
+class Commands(DriveTest):
+    """deploy.py's group commands, over the network to a running server. Only Google's command-line tool is pretend."""
+
+    def setUp(self):
+        super().setUp()
+        from waitress.server import create_server
+        self.store = new_store(":memory:")
+        self.server = create_server(hosted_app(self.store, self.library, "sesame", "reader@example.com"), host="127.0.0.1", port=0)
+        threading.Thread(target=self.server.run, daemon=True).start()
+        self.addCleanup(self.server.close)
+        self.key = "sesame"
+
+    def command(self, *args):
+        def google(runner, command, **_):
+            return self.key if "secrets" in command else f"http://127.0.0.1:{self.server.effective_port}"
+        with mock.patch.object(deploy.Runner, "run", google), contextlib.redirect_stdout(io.StringIO()) as out:
+            deploy.main(list(args))
+        return out.getvalue()
+
+    def test_a_group_from_start_to_finish(self):
+        self.assertIn("no groups yet", self.command("groups"))
+        made = self.command("group", "--name", "Our band", "--folder", f"https://drive.google.com/drive/folders/{ROOT}?usp=sharing")
+        self.assertIn("Our band: 3 scores", made)
+        group = self.store.groups()[0]
+        self.assertIn(f"/#join={group['join_code']}", made)
+        self.assertIn(group["leader_code"], self.command("groups"))
+        self.assertNotIn(group["join_code"], self.command("new-codes", "--group", group["id"]))
+        self.command("folder", "--group", group["id"], "--folder", OTHER)
+        self.assertEqual(self.store.groups()[0]["folder"], OTHER)
+
+    def test_problems_are_explained(self):
+        with self.assertRaisesRegex(SystemExit, "Share the folder with reader@example.com"):
+            self.command("group", "--name", "x", "--folder", "not-shared-folder-1")
+        self.key = "wrong"
+        with self.assertRaisesRegex(SystemExit, "admin key is wrong"):
+            self.command("groups")
 
 
 if __name__ == "__main__":
