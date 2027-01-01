@@ -5,7 +5,7 @@ import { edit, erase, newMark, setVisibility, type Content, type LocalMark, type
 import { change, copyOf, newSet, song, type Setlist } from "../core/setlists";
 import { MarkBook } from "./book";
 import { openDb, saveMarks, type Db } from "./db";
-import { ApiError, pull, push, syncSetlists, type Api, type GroupList, type Remote } from "./sync";
+import { ApiError, makeApi, pull, push, pushSetlists, takeSetlists, type Api, type GroupList, type Remote } from "./sync";
 
 const at = (x: number): Content => ({ type: "text", x, y: 0.1, size: 0.02, color: "#000000", text: "Solo" });
 const mark = (author = "ann", v: "unsorted" | "shared" | "private" = "unsorted") =>
@@ -28,10 +28,10 @@ class FakeServer {
         await during?.();
         return refused;
       },
-      marks: async (since: number) => {
+      sync: async (since: number) => {
         if (this.down) throw new Error("down");
         const marks = this.log.slice(since, since + 2);
-        return { marks: structuredClone(marks), next: since + marks.length, more: marks.length === 2 };
+        return { marks: structuredClone(marks), next: since + marks.length, more: marks.length === 2, tag: "t", rest: null };
       },
     } as unknown as Api;
   }
@@ -40,7 +40,7 @@ class FakeServer {
 
 let n = 0, server: FakeServer, ann: Db, ben: Db;
 beforeEach(async () => { server = new FakeServer(); ann = await openDb(`a${++n}`); ben = await openDb(`b${n}`); });
-const round = async (db: Db) => { await push(db, server.api()); return pull(db, server.api()); };
+const round = async (db: Db) => { await push(db, server.api()); return (await pull(db, server.api())).changed; };
 
 describe("two players", () => {
   it("get each other's shared marks, and only those", async () => {
@@ -118,7 +118,6 @@ describe("setlists", () => {
     held = new Map<string, GroupList>(); linked: unknown[] = []; during: (() => Promise<unknown>) | null = null;
     api(who: string): Api {
       return {
-        setlists: async () => structuredClone({ setlists: [...this.held.values()], linked: this.linked }),
         putSetlist: async (s: Setlist) => {
           const now = this.held.get(s.id) ?? null;
           const taken = (now?.rev ?? 0) === s.rev;
@@ -135,7 +134,11 @@ describe("setlists", () => {
   }
   let s: ListServer;
   beforeEach(() => { s = new ListServer(); });
-  const sync = (db: Db, who: string) => syncSetlists(db, s.api(who), who);
+  const sync = async (db: Db, who: string) => {
+    const told = await pushSetlists(db, s.api(who), who);
+    await takeSetlists(db, structuredClone({ setlists: [...s.held.values()], linked: s.linked }) as never);
+    return told;
+  };
   const names = async (db: Db) => (await db.getAll("setlists")).map((l) => `${l.kind}:${l.name}:${l.items.map((i) => i.score).join("")}`).sort();
   const shared = async () => { const l = newSet("Gig", "group", "ann", [song("a")]); await ann.put("setlists", l); await sync(ann, "ann"); await sync(ben, "ben"); return l.id; };
 
@@ -192,5 +195,25 @@ describe("setlists", () => {
     await old.put("marks", mark()); old.close();
     const db = await openDb("old");
     expect([await db.count("marks"), await db.count("setlists")]).toEqual([1, 0]);
+  });
+});
+
+describe("talking to the server", () => {
+  const answer = (body: BodyInit, headers: Record<string, string>) => makeApi("t", async () => new Response(body, { headers }));
+  it("refuses half a PDF", async () => {
+    await expect(answer("%PDF-12345", { "X-Size": "10", "X-Edition": "e" }).file("s")).resolves.toMatchObject({ edition: "e" });
+    await expect(answer("%PDF-1", { "X-Size": "10" }).file("s")).rejects.toThrow(/didn't arrive whole/);
+  });
+  it("remembers where it was, over several answers", async () => {
+    const asked: string[] = [];
+    const answers = [
+      { marks: [mark("ben", "shared")], next: 1, more: true, tag: "t1", rest: { group: { name: "Band" } } },
+      { marks: [mark("ben", "shared")], next: 2, more: false, tag: "t1", rest: null },
+    ];
+    const api = makeApi("t", async (path) => { asked.push(path); return new Response(JSON.stringify(answers.shift()), { headers: { "Content-Type": "application/json" } }); });
+    const got = await pull(ann, api);
+    expect([got.changed.length, got.rest?.group.name, got.tag]).toEqual([2, "Band", "t1"]);
+    expect(asked).toEqual(["/api/sync?marks=0&tag=", "/api/sync?marks=1&tag=t1"]);
+    expect(await ann.get("settings", "cursor")).toBe(2);
   });
 });

@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     #stands in for Band PDF Manager: one concert, with a piece that has no part for anyone here
     def linked(member):
-        ids = {s["title"]: s["id"] for s in library.scores(member["group_id"])}
+        ids = {s["title"]: s["id"] for s in library.scores(store.get_group(member["group_id"]))}
         return [{"id": "c1", "name": "Spring concert", "source": "Band PDF Manager", "items": [
             {"id": "p1", "score": ids["Irish Washerwoman"], "note": ""},
             {"id": "p2", "score": None, "note": "Sleigh Ride: no part for you"},

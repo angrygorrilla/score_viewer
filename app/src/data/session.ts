@@ -5,7 +5,7 @@ import type { Learned } from "../core/keys";
 import type { PageSettings } from "../core/pages";
 import { copyOf, newSet, type Item, type Setlist } from "../core/setlists";
 import { openDb, saveMarks, type Db, type Score } from "./db";
-import { ApiError, isOffline, makeApi, pull, push, syncSetlists, type Api, type Group } from "./sync";
+import { ApiError, isOffline, makeApi, pull, push, pushSetlists, takeSetlists, type Api, type Group, type Rest } from "./sync";
 
 export interface Settings extends PageSettings {
   trim: boolean;
@@ -36,6 +36,7 @@ export class Session {
   connection: Connection = "none";
   serverHere = false; // a group server answers at this address
   notice: string | null = null;
+  problem: string | null = null; // why the group's list of scores can't be had just now
   device = "";
   downloading: { done: number; of: number } | null = null;
   // the open score listens here for marks that came in
@@ -93,7 +94,7 @@ export class Session {
   async join(code: string, name: string) {
     const { token } = await this.api.join(code, name);
     this.api = makeApi(token);
-    this.group = await this.api.group();
+    this.group = (await this.api.sync(0, "")).rest!.group;
     await this.db.put("settings", token, "token");
     await this.db.put("settings", this.group, "group");
     void navigator.storage?.persist?.();
@@ -111,7 +112,7 @@ export class Session {
     for (const id of going) { void tx.objectStore("scores").delete(id); void tx.objectStore("files").delete(id); }
     const gone = new Set(going);
     for (const m of await tx.objectStore("marks").getAll()) if (gone.has(m.score) || m.visibility === "shared") void tx.objectStore("marks").delete(m.id);
-    for (const k of ["token", "group", "cursor"]) void tx.objectStore("settings").delete(k);
+    for (const k of ["token", "group", "cursor", "tag"]) void tx.objectStore("settings").delete(k);
     await tx.done;
     location.hash = "";
     location.reload();
@@ -140,12 +141,18 @@ export class Session {
   private async syncOnce() {
     if (!this.group) return;
     try {
-      this.group = await this.api.group();
-      await this.db.put("settings", this.group, "group");
       const refused = await push(this.db, this.api);
-      const changed = await pull(this.db, this.api);
-      await this.listScores(await this.api.scores());
-      const told = await syncSetlists(this.db, this.api, this.me);
+      const told = await pushSetlists(this.db, this.api, this.me);
+      if (told.length) await this.db.delete("settings", "tag");
+      const { changed, rest, tag } = await pull(this.db, this.api);
+      if (rest) {
+        this.group = rest.group;
+        await this.db.put("settings", this.group, "group");
+        if (rest.scores) await this.listScores(rest.scores);
+        this.problem = rest.problem;
+        await takeSetlists(this.db, rest);
+        await this.db.put("settings", tag, "tag"); // only now: if anything above failed, it is all sent again
+      }
       await this.listSets();
       if (told.length) this.notice = told.join(" ");
       this.connection = "on";
@@ -162,7 +169,7 @@ export class Session {
     this.changed();
   }
 
-  private async listScores(listed: Awaited<ReturnType<Api["scores"]>>) {
+  private async listScores(listed: NonNullable<Rest["scores"]>) {
     const had = new Map(this.scores.map((s) => [s.id, s]));
     const mine = this.scores.filter((s) => s.from === "device");
     const theirs = listed.map((s): Score => ({

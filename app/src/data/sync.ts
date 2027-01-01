@@ -6,6 +6,14 @@ import type { Db, Score } from "./db";
 export interface Member { id: string; name: string; role: "leader" | "member" }
 export interface Group { id: string; name: string; me: string; role: Member["role"]; members: Member[]; join_code?: string }
 export interface GroupList { id: string; name: string; author: string; rev: number; items: Item[] }
+export interface Rest {
+  group: Group;
+  scores: Omit<Score, "from" | "heldEdition" | "seenAt">[] | null; // null: the list can't be had just now, for the reason in problem
+  problem: string | null;
+  setlists: GroupList[];
+  linked: (Pick<GroupList, "id" | "name" | "items"> & { source: string })[];
+}
+export interface News { marks: Remote[]; next: number; more: boolean; tag: string; rest: Rest | null }
 export type Remote = Mark & { removed?: boolean };
 
 export class ApiError extends Error {
@@ -36,16 +44,19 @@ export function makeApi(token: string | null, send: Fetch = (p, i) => fetch(p, i
   const post = (path: string, body: unknown) =>
     json(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   return {
-    join: (code: string, name: string): Promise<{ token: string; member: string }> => post("/join", { code, name }),
+    // whether a group server is here
     hello: async (): Promise<boolean> => Boolean((await json("/hello")).login),
-    group: (): Promise<Group> => json("/group"),
-    scores: async (): Promise<Omit<Score, "from" | "heldEdition" | "seenAt">[]> => (await json("/scores")).scores,
+    join: (code: string, name: string): Promise<{ token: string; member: string }> => post("/join", { code, name }),
+    // what has changed since the numbers a device was last given (api.py explains them)
+    sync: (marks: number, tag: string): Promise<News> => json(`/sync?marks=${marks}&tag=${tag}`),
     file: async (id: string) => {
       const r = await call(`/scores/${id}/file`);
-      return { data: await r.arrayBuffer(), edition: r.headers.get("X-Edition") ?? "" };
+      const data = await r.arrayBuffer().catch(() => null), size = r.headers.get("X-Size");
+      // half a PDF, kept and then opened on stage, would be worse than none
+      if (!data || (size !== null && data.byteLength !== Number(size)))
+        throw new ApiError("offline", "The score didn't arrive whole. Check your connection, then try again.");
+      return { data, edition: r.headers.get("X-Edition") ?? "" };
     },
-    marks: (since: number): Promise<{ marks: Remote[]; next: number; more: boolean }> => json(`/marks?since=${since}`),
-    setlists: (): Promise<{ setlists: GroupList[]; linked: (Pick<GroupList, "id" | "name" | "items"> & { source: string })[] }> => json("/setlists"),
     // the setlist as the group has it now, and whether our change is in it
     putSetlist: async (s: Setlist): Promise<{ now: GroupList | null; taken: boolean }> => {
       const body = JSON.stringify({ base: s.rev, name: s.name, items: s.items });
@@ -81,12 +92,13 @@ export async function push(db: Db, api: Api): Promise<number> {
   return refusedCount;
 }
 
-// Fetch what has changed since last time. Returns the marks that are different here now
-export async function pull(db: Db, api: Api, now = Date.now()): Promise<LocalMark[]> {
+// Fetch what has changed since last time. Returns the marks that are different here now, and the rest of the group if
+// anything in it has changed. The caller keeps `tag` once it has stored the rest
+export async function pull(db: Db, api: Api, now = Date.now()): Promise<{ changed: LocalMark[]; rest: Rest | null; tag: string }> {
   const changed: LocalMark[] = [];
+  let rest: Rest | null = null, tag = ((await db.get("settings", "tag")) as string | undefined) ?? "";
   for (let more = true; more;) {
-    const since = ((await db.get("settings", "cursor")) as number | undefined) ?? 0;
-    const got = await api.marks(since);
+    const got = await api.sync(((await db.get("settings", "cursor")) as number | undefined) ?? 0, tag);
     const tx = db.transaction(["marks", "settings"], "readwrite");
     for (const theirs of got.marks) {
       const mine = await tx.objectStore("marks").get(theirs.id);
@@ -97,16 +109,18 @@ export async function pull(db: Db, api: Api, now = Date.now()): Promise<LocalMar
     }
     await tx.objectStore("settings").put(got.next, "cursor");
     await tx.done;
-    more = got.more;
+    rest = got.rest ?? rest;
+    ({ tag, more } = got);
   }
-  return changed;
+  return { changed, rest, tag };
 }
 
-// Bring the group's setlists and this device's into step. Returns anything the person should be told.
+// Send the group's setlists that were changed here. Returns anything the person should be told. Afterwards, if there is
+// anything, the group's own version has to be fetched again even if it hasn't changed: it has been taken out here.
 //
 // Anyone may change a group setlist, so two people can change one at once. The first change to arrive stands, and the
 // other is kept as a list of that person's own: nobody's work is thrown away, and nobody's is silently replaced.
-export async function syncSetlists(db: Db, api: Api, me: string): Promise<string[]> {
+export async function pushSetlists(db: Db, api: Api, me: string): Promise<string[]> {
   const told: string[] = [];
   for (const sent of await db.getAll("setlists")) {
     if (sent.kind !== "group" || !sent.dirty) continue;
@@ -133,7 +147,10 @@ export async function syncSetlists(db: Db, api: Api, me: string): Promise<string
     await tx.done;
   }
 
-  const got = await api.setlists();
+  return told;
+}
+
+export async function takeSetlists(db: Db, got: Pick<Rest, "setlists" | "linked">) {
   const tx = db.transaction("setlists", "readwrite");
   const here = new Map((await tx.store.getAll()).map((s) => [s.id, s]));
   const theirs: Setlist[] = [
@@ -144,5 +161,4 @@ export async function syncSetlists(db: Db, api: Api, me: string): Promise<string
   const listed = new Set(theirs.map((s) => s.id));
   for (const s of here.values()) if (s.kind !== "mine" && !s.dirty && !listed.has(s.id)) void tx.store.delete(s.id);
   await tx.done;
-  return told;
 }

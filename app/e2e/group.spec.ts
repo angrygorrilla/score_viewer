@@ -4,7 +4,7 @@ import { at, box, button, draw, ink, open, player, tap, where } from "./helpers"
 test("marks are sorted after playing, and only the shared ones reach the others", async ({ browser }) => {
   const ann = await player(browser, "Ann"), ben = await player(browser, "Ben");
   const heard: string[] = []; // everything the server tells Ben about marks
-  ben.on("response", async (r) => { if (r.url().includes("/api/marks?")) heard.push(await r.text().catch(() => "")); });
+  ben.on("response", async (r) => { if (r.url().includes("/api/sync?")) heard.push(await r.text().catch(() => "")); });
   await open(ann, "Swallowtail Jig"); await open(ben, "Swallowtail Jig");
 
   await button(ann, "Pen").click();
@@ -181,6 +181,33 @@ test("everything works with no connection, and catches up after", async ({ brows
   await expect(ink(hal)).toHaveCount(before);
   await gus.context().setOffline(false);
   await expect(ink(hal)).toHaveCount(before + 1, { timeout: 25_000 });
+});
+
+test("the leader's invite link fills in the code", async ({ browser }) => {
+  const lee = await player(browser, "Lee", {}, true);
+  await button(lee, /member/).click();
+  await button(lee, "Copy an invite link").click();
+  const code = (await lee.locator(".group-panel .code").innerText()).trim();
+  const max = await (await browser.newContext()).newPage();
+  await max.goto(`/#join=${code}`);
+  await max.getByLabel("Your name").fill("Max");
+  await button(max, "Join").click();
+  await expect(button(max, "2 members")).toBeVisible();
+  await expect(button(lee, "2 members")).toBeVisible({ timeout: 15_000 });
+  await max.context().close();
+});
+
+test("a server that can't read its scores takes none away", async ({ browser }) => {
+  const p = await player(browser, "Nan");
+  await open(p, "Swallowtail Jig");
+  await button(p, "Back to scores").click();
+  await p.route("**/api/sync?*", async (route) => {
+    const r = await route.fetch(), body = await r.json();
+    await route.fulfill({ response: r, json: { ...body, tag: "trouble", rest: body.rest ? { ...body.rest, scores: null, problem: "Google Drive can't be read just now." } : null } });
+  });
+  await p.evaluate(() => new Promise<void>((done) => { const r = indexedDB.open("score-viewer"); r.onsuccess = () => { const t = r.result.transaction("settings", "readwrite"); t.objectStore("settings").delete("tag"); t.oncomplete = () => { r.result.close(); done(); }; }; }));
+  await expect(p.getByText("Google Drive can't be read just now. Scores already on this device still open.")).toBeVisible({ timeout: 15_000 });
+  await open(p, "Swallowtail Jig");
 });
 
 test("downloaded scores open when the server goes off, with no offline copy of the app", async ({ browser }) => {

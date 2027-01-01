@@ -64,6 +64,7 @@ button.to-sort { min-height: 36px; font-size: 14px; white-space: nowrap; }
 .group-panel { padding: 16px; margin-top: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; display: grid; gap: 12px; justify-items: start; }
 .group-panel ul { display: flex; flex-wrap: wrap; gap: 4px 22px; }
 .group-panel small { margin-left: 6px; }
+.link { overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 .join { max-width: 440px; padding-top: 12vh; display: grid; gap: 14px; }
 .join form { display: grid; gap: 14px; margin-top: 8px; }
 .join label { display: grid; gap: 4px; font-weight: 700; }

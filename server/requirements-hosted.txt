@@ -1,0 +1,5 @@
+# For the hosted server (score_server/hosted.py), on top of requirements.txt
+-r requirements.txt
+google-auth==2.63.7
+google-cloud-firestore==2.34.3
+requests==2.34.2

@@ -54,6 +54,7 @@ export function Library({ session, onSort }: { session: Session; onSort: (s: Sco
       </header>
       {group && session.group && <GroupPanel session={session} />}
       {session.connection === "left" && <p className="alert">This device isn't in the group any more, so marks aren't being shared. Leave the group here, then join again with its code.</p>}
+      {session.problem && session.connection === "on" && <p className="alert">{session.problem} Scores already on this device still open.</p>}
       {session.notice && <p className="alert" role="status">{session.notice}<button type="button" aria-label="Close" onClick={() => session.say(null)}><Icon name="close" /></button></p>}
       {!find && <section className="sets">
         <h2>Setlists<button type="button" className="labelled" onClick={() => void makeSet()}><Icon name="plus" />New setlist</button></h2>
@@ -100,9 +101,20 @@ function GroupPanel({ session }: { session: Session }) {
     <div className="group-panel">
       <ul>{g.members.map((m) => <li key={m.id}>{m.name}{m.id === g.me && " (you)"}{m.role === "leader" && <small>leader</small>}</li>)}</ul>
       {g.join_code && <p>To add someone, have them open <b>{location.origin}{location.pathname}</b> and type the code <b className="code">{g.join_code}</b></p>}
+      {g.join_code && <Invite link={`${location.origin}${location.pathname}#join=${g.join_code}`} />}
       <button type="button" onClick={() => { if (confirm("Leave the group on this device? Its scores go from this device, and so do your private marks on them. Marks you shared stay with the group.")) void session.leave(); }}>Leave the group on this device</button>
     </div>
   );
+}
+
+// A link that fills in the code. The part after # is never sent to the server or kept in its logs
+function Invite({ link }: { link: string }) {
+  const [copied, setCopied] = useState<boolean | null>(null); // null: not tried. false: this browser won't copy
+  const copy = () => void (navigator.clipboard?.writeText(link) ?? Promise.reject()).then(() => setCopied(true), () => setCopied(false));
+  return <>
+    <button type="button" className="labelled" onClick={copy}><Icon name="copy" />{copied ? "Invite link copied" : "Copy an invite link"}</button>
+    {copied === false && <p>Copy this link: <b className="link">{link}</b></p>}
+  </>;
 }
 
 export function Join({ session, onSkip }: { session: Session; onSkip: () => void }) {

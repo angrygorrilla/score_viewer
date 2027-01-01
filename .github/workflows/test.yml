@@ -1,4 +1,4 @@
-name: Test
+name: Test and deploy
 
 on:
   pull_request:
@@ -14,13 +14,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.13", cache: pip, cache-dependency-path: server/requirements.txt }
+        with: { python-version: "3.14", cache: pip, cache-dependency-path: server/requirements.txt }
       - uses: actions/setup-node@v4
         with: { node-version: "22", cache: npm, cache-dependency-path: app/package-lock.json }
-      - run: python -m pip install -r server/requirements.txt
+      - run: python -m pip install -r server/requirements-hosted.txt
       - run: python -m unittest discover -s server/tests
+      - run: python -m unittest discover -s deploy
       - run: npm --prefix app ci
       - run: npm --prefix app test
+
+  # the hosted app's database. SQLite passing says little about it
+  firestore:
+    runs-on: ubuntu-latest
+    env:
+      FIRESTORE_EMULATOR_HOST: 127.0.0.1:8086
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14", cache: pip, cache-dependency-path: server/requirements-hosted.txt }
+      - run: python -m pip install -r server/requirements-hosted.txt
+      - name: Start the Firestore emulator
+        run: |
+          docker run -d --name firestore -p 8086:8086 gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators \
+            gcloud emulators firestore start --host-port=0.0.0.0:8086 --project=demo-score-viewer
+          timeout 120 sh -c 'until curl -sf http://127.0.0.1:8086/; do sleep 1; done'
+      - run: python -m unittest discover -s server/tests
+        env: { SCORE_STORE: firestore }
+      - name: Build the container
+        run: docker build -t score-viewer .
+      - name: Try the container
+        run: python deploy/try_container.py score-viewer
+      - if: failure()
+        run: docker logs firestore | tail -30
 
   whole-app:
     name: whole app (${{ matrix.device }})
@@ -35,7 +60,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.13", cache: pip, cache-dependency-path: server/requirements.txt }
+        with: { python-version: "3.14", cache: pip, cache-dependency-path: server/requirements.txt }
       - uses: actions/setup-node@v4
         with: { node-version: "22", cache: npm, cache-dependency-path: app/package-lock.json }
       - run: python -m pip install -r server/requirements.txt
@@ -43,3 +68,23 @@ jobs:
       - run: npx playwright install --with-deps ${{ matrix.browser }}
         working-directory: app
       - run: npm --prefix app run e2e -- --project=${{ matrix.device }}
+
+  # Off until DEPLOY_PROVIDER and DEPLOY_ACCOUNT are set, which `deploy/deploy.py setup-ci` prints. GitHub signs in to
+  # Google as that account without a stored key, and Google accepts it only from this repository's main branch
+  deploy:
+    needs: [rules, firestore, whole-app]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.DEPLOY_PROVIDER != ''
+    runs-on: ubuntu-latest
+    environment: live
+    concurrency: { group: deploy-live, cancel-in-progress: false }
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.DEPLOY_PROVIDER }}
+          service_account: ${{ vars.DEPLOY_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - run: python3 deploy/deploy.py deploy

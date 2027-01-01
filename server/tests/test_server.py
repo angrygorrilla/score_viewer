@@ -1,12 +1,37 @@
+"""The server's tests. They run on SQLite, and with SCORE_STORE=firestore on the Firestore emulator instead
+(FIRESTORE_EMULATOR_HOST says where it is; .github/workflows/test.yml runs both)."""
 import os
 import sys
 import tempfile
 import unittest
+import uuid
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from score_server.library import FolderLibrary
 from score_server.main import create_app
 from score_server.store import Store
+
+FIRESTORE = os.environ.get("SCORE_STORE") == "firestore"
+
+
+def new_store(path):
+    if FIRESTORE:
+        from score_server.firestore_store import FirestoreStore
+        return FirestoreStore("demo-score-viewer", f"t{uuid.uuid4().hex[:12]}")
+    return Store(path)
+
+
+#everything in the store, as text
+def stored(store):
+    if not FIRESTORE:
+        return "\n".join(store._db.iterdump())
+
+    def walk(collections):
+        for c in collections:
+            for doc in c.stream():
+                yield f"{doc.reference.path} {doc.to_dict()}"
+                yield from walk(doc.reference.collections())
+    return "\n".join(walk(store._db.collections()))
 
 
 class ServerTest(unittest.TestCase):
@@ -16,10 +41,12 @@ class ServerTest(unittest.TestCase):
         self.scores = os.path.join(self.folder.name, "scores")
         self.write("Jigs/The Cobbler.pdf", b"%PDF-cobbler")
         self.write("Reels/Red Haired Boy.pdf", b"%PDF-red")
-        self.store = Store(os.path.join(self.folder.name, "db.sqlite3"))
+        self.store = new_store(os.path.join(self.folder.name, "db.sqlite3"))
         self.addCleanup(self.store.close)
         self.group = self.store.create_group("Band")
-        self.library = FolderLibrary(self.store, self.scores)
+        known = Store(os.path.join(self.folder.name, "library.sqlite3"))  # the folder library always keeps its list in SQLite
+        self.addCleanup(known.close)
+        self.library = FolderLibrary(known, self.scores)
         self.library.LOOK_AGAIN_AFTER = -1  # every time
         self.http = create_app(self.store, self.library).test_client()
         self.ann, self.ann_id = self.join("Ann")
@@ -47,25 +74,33 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.json)
         return r.json["refused"]
 
+    def sync(self, as_, marks=0, tag="", http=None):
+        r = (http or self.http).get(f"/api/sync?marks={marks}&tag={tag}", headers=as_)
+        self.assertEqual(r.status_code, 200, r.json)
+        return r.json
+
     def seen(self, as_, since=0):
-        return self.http.get(f"/api/marks?since={since}", headers=as_).json
+        return self.sync(as_, since)
+
+    def rest(self, as_):
+        return self.sync(as_)["rest"]
 
     def titles(self):
-        return {s["title"]: s["id"] for s in self.http.get("/api/scores", headers=self.ann).json["scores"]}
+        return {s["title"]: s["id"] for s in self.rest(self.ann)["scores"]}
 
 
 class Members(ServerTest):
     def test_everything_needs_a_member(self):
-        for path in ("group", "scores", "scores/x/file", "marks", "setlists"):
+        for path in ("sync", "scores/x/file"):
             self.assertEqual(self.http.get(f"/api/{path}").status_code, 401)
             self.assertEqual(self.http.get(f"/api/{path}", headers={"Authorization": "Bearer nope"}).status_code, 401)
         self.assertEqual(self.http.post("/api/marks", json={"marks": []}).status_code, 401)
 
     def test_codes(self):
-        self.assertEqual(self.http.get("/api/group", headers=self.ann).json["role"], "member")
-        leader = self.http.get("/api/group", headers=self.lee).json
+        self.assertEqual(self.rest(self.ann)["group"]["role"], "member")
+        leader = self.rest(self.lee)["group"]
         self.assertEqual((leader["role"], leader["join_code"]), ("leader", self.group["join_code"]))
-        self.assertNotIn("join_code", self.http.get("/api/group", headers=self.ann).json)
+        self.assertNotIn("join_code", self.rest(self.ann)["group"])
         self.assertEqual([m["name"] for m in leader["members"]], ["Ann", "Ben", "Lee"])
 
     def test_guessing_codes_is_slowed(self):
@@ -74,7 +109,7 @@ class Members(ServerTest):
 
     def test_tokens_are_not_stored(self):
         token = self.ann["Authorization"].split()[1]
-        self.assertNotIn(token, "\n".join(self.store._db.iterdump()))
+        self.assertNotIn(token, stored(self.store))
 
 
 class Marks(ServerTest):
@@ -87,7 +122,7 @@ class Marks(ServerTest):
     def test_private_and_unsorted_marks_are_refused_and_not_kept(self):
         for v in ("private", "unsorted", None, "Shared"):
             self.assertEqual(self.post(self.ann, self.mark(self.ann_id, visibility=v)), {"m1": "not_shared"})
-        self.assertNotIn("Solo", "\n".join(self.store._db.iterdump()))
+        self.assertNotIn("Solo", stored(self.store))
 
     def test_only_the_author_changes_a_mark(self):
         self.post(self.ann, self.mark(self.ann_id))
@@ -109,7 +144,7 @@ class Marks(ServerTest):
         self.post(self.ann, self.mark(self.ann_id, rev=2, deleted=True))  # even if its content is sent along
         seen = self.seen(self.ben)["marks"]
         self.assertEqual([(m["deleted"], m["content"]) for m in seen], [(True, None)])
-        self.assertNotIn("Solo", self.store._rows("SELECT mark FROM marks")[0]["mark"])
+        self.assertNotIn("Solo", stored(self.store))
 
     def test_the_leaders_removal_is_final(self):
         self.post(self.ann, self.mark(self.ann_id, rev=5))
@@ -125,7 +160,7 @@ class Marks(ServerTest):
         self.assertEqual(self.seen(zoe)["marks"], [])
         self.assertEqual(self.post(zoe, self.mark(zoe_id, rev=9)), {})  # the same id, in another group
         self.assertEqual(self.seen(self.ann)["marks"][0]["author"], self.ann_id)
-        self.assertEqual([m["name"] for m in self.http.get("/api/group", headers=zoe).json["members"]], ["Zoe"])
+        self.assertEqual([m["name"] for m in self.rest(zoe)["group"]["members"]], ["Zoe"])
 
     def test_malformed_marks_are_refused_one_by_one(self):
         text = self.mark(self.ann_id)["content"]
@@ -144,6 +179,67 @@ class Marks(ServerTest):
         self.post(self.ann, self.mark(self.ann_id, dirty=True, note="x", content={**self.mark("")["content"], "extra": 1}))
         self.assertEqual(self.seen(self.ben)["marks"], [self.mark(self.ann_id)])
 
+    def test_a_long_history_comes_in_parts(self):
+        import score_server.store as store
+        whole = self.mark(self.ann_id, content={**self.mark("")["content"], "text": "x" * 400})
+        self.addCleanup(setattr, store, "PAGE_BYTES", store.PAGE_BYTES)
+        store.PAGE_BYTES = 2000
+        self.post(self.ann, *[{**whole, "id": f"m{i}"} for i in range(9)])
+        ids, at, asked = [], 0, 0
+        while True:
+            got, asked = self.sync(self.ben, at), asked + 1
+            ids, at = ids + [m["id"] for m in got["marks"]], got["next"]
+            if not got["more"]:
+                break
+        self.assertEqual(ids, [f"m{i}" for i in range(9)])
+        self.assertGreater(asked, 2)
+
+    def test_the_same_mark_twice_at_once(self):
+        self.post(self.ann, self.mark(self.ann_id, rev=1), self.mark(self.ann_id, rev=3, page=3), self.mark(self.ann_id, rev=2, page=2))
+        self.assertEqual([(m["rev"], m["page"]) for m in self.seen(self.ben)["marks"]], [(3, 3)])
+
+
+class Sync(ServerTest):
+    def test_says_nothing_when_nothing_has_changed(self):
+        first = self.sync(self.ann)
+        again = self.sync(self.ann, first["next"], first["tag"])
+        self.assertEqual((again["marks"], again["rest"], again["tag"]), ([], None, first["tag"]))
+
+    def test_marks_alone_do_not_send_the_rest(self):
+        first = self.sync(self.ann)
+        self.post(self.ben, self.mark(self.ben_id))
+        again = self.sync(self.ann, first["next"], first["tag"])
+        self.assertEqual((len(again["marks"]), again["rest"]), (1, None))
+
+    def test_the_rest_comes_after_any_change_to_it(self):
+        def scores():
+            self.write("New.pdf", b"%PDF-new")
+
+        def setlist():
+            self.http.put("/api/setlists/s1", json={"base": 0, "name": "Gig", "items": []}, headers=self.ben)
+
+        def gone():
+            self.http.delete("/api/setlists/s1", headers=self.ben)
+        for change in (scores, setlist, gone, lambda: self.join("Zoe")):
+            tag = self.sync(self.ann)["tag"]
+            change()
+            self.assertIsNotNone(self.sync(self.ann, tag=tag)["rest"])
+
+    #tablets delete their copies of scores that are no longer listed, so an unreadable folder must not look empty
+    def test_a_missing_folder_is_not_an_empty_one(self):
+        self.post(self.ben, self.mark(self.ben_id))
+        os.rename(self.scores, self.scores + "-unplugged")
+        got = self.sync(self.ann)
+        self.assertIsNone(got["rest"]["scores"])
+        self.assertIn("can't be found", got["rest"]["problem"])
+        self.assertEqual(len(got["marks"]), 1)  # the rest goes on
+        os.rename(self.scores + "-unplugged", self.scores)
+        self.assertEqual(len(self.sync(self.ann, tag=got["tag"])["rest"]["scores"]), 2)
+
+    def test_starts_again_if_the_server_was_restored_from_a_backup(self):
+        self.post(self.ben, self.mark(self.ben_id))
+        self.assertEqual(len(self.sync(self.ann, marks=500)["marks"]), 1)
+
 
 class Setlists(ServerTest):
     SONG = {"id": "i1", "score": "s1", "note": "3 times", "from": None, "to": None}
@@ -153,7 +249,7 @@ class Setlists(ServerTest):
         return r.status_code, r.json.get("setlist", r.json.get("code"))
 
     def lists(self, as_):
-        return self.http.get("/api/setlists", headers=as_).json["setlists"]
+        return self.rest(as_)["setlists"]
 
     def test_anyone_can_change_one_in_turn(self):
         status, made = self.put(self.ann, 0)
@@ -206,7 +302,7 @@ class Setlists(ServerTest):
                 {"id": s, "score": parts[s].get(member["name"]), "note": "" if member["name"] in parts[s] else f"{s}: no part for you"}
                 for s in concert["score_ids"]]}]
         http = create_app(self.store, self.library, linked=linked).test_client()
-        get = lambda as_: http.get("/api/setlists", headers=as_).json["linked"][0]
+        get = lambda as_: self.sync(as_, http=http)["rest"]["linked"][0]
         self.assertEqual([i["score"] for i in get(self.ann)["items"]], ["sleigh-trumpet1", "nut-trumpet1"])
         self.assertEqual([(i["score"], i["note"]) for i in get(self.ben)["items"]], [("sleigh-tuba", ""), (None, "nutcracker: no part for you")])
         self.assertEqual(get(self.ann)["items"][0]["from"], None)
@@ -214,10 +310,11 @@ class Setlists(ServerTest):
 
 class Library(ServerTest):
     def test_list_and_open(self):
-        listed = self.http.get("/api/scores", headers=self.ann).json["scores"]
+        listed = self.rest(self.ann)["scores"]
         self.assertEqual([(s["folder"], s["title"]) for s in listed], [("Jigs", "The Cobbler"), ("Reels", "Red Haired Boy")])
         r = self.http.get(f"/api/scores/{listed[0]['id']}/file", headers=self.ann)
-        self.assertEqual((r.data, r.headers["X-Edition"]), (b"%PDF-cobbler", listed[0]["edition"]))
+        self.assertEqual((r.data, r.headers["X-Edition"], r.headers["X-Size"]), (b"%PDF-cobbler", listed[0]["edition"], "12"))
+        r.close()
         self.assertEqual(self.http.get("/api/scores/nope/file", headers=self.ann).status_code, 404)
 
     def test_a_score_keeps_its_id_when_renamed_moved_or_replaced(self):
@@ -233,7 +330,7 @@ class Library(ServerTest):
 
     def test_two_copies_are_two_scores(self):
         self.write("Gig/The Cobbler.pdf", b"%PDF-cobbler")
-        self.assertEqual(len({s["id"] for s in self.http.get("/api/scores", headers=self.ann).json["scores"]}), 3)
+        self.assertEqual(len({s["id"] for s in self.rest(self.ann)["scores"]}), 3)
 
     def test_files_outside_the_folder_are_not_served(self):
         with open(os.path.join(self.folder.name, "secret.pdf"), "wb") as f:
