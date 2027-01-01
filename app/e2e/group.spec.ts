@@ -198,7 +198,8 @@ test("the leader's invite link fills in the code", async ({ browser }) => {
 });
 
 test("a server that can't read its scores takes none away", async ({ browser }) => {
-  const p = await player(browser, "Nan");
+  // with a service worker, WebKit doesn't let a test step in between the app and the server
+  const p = await player(browser, "Nan", { serviceWorkers: "block" });
   await open(p, "Swallowtail Jig");
   await button(p, "Back to scores").click();
   await p.route("**/api/sync?*", async (route) => {
