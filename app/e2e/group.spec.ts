@@ -183,17 +183,32 @@ test("everything works with no connection, and catches up after", async ({ brows
   await expect(ink(hal)).toHaveCount(before + 1, { timeout: 25_000 });
 });
 
+test("downloaded scores open when the server goes off, with no offline copy of the app", async ({ browser }) => {
+  const p = await player(browser, "Lou", { serviceWorkers: "block" }); // as it is over home Wi-Fi, without https
+  await button(p, /Download/).click();
+  await expect(button(p, /Download/)).toHaveCount(0);
+  await p.waitForLoadState("networkidle");
+  await p.context().setOffline(true);
+  for (const title of ["Swallowtail Jig", "Fax scan", "Jpeg2000 scan"]) {
+    await open(p, title);
+    await expect.poll(() => darkness(p)).toBeGreaterThan(0.01);
+    await button(p, "Back to scores").click();
+  }
+});
+
+// how much of the page is printed on. A scan that couldn't be decoded is blank
+const darkness = (p: Page) => p.locator(".sheet canvas").first().evaluate((c: HTMLCanvasElement) => {
+  const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i] < 128) n++;
+  return n / (c.width * c.height);
+});
+
 for (const [title, kind] of [["Fax scan", "black and white"], ["Jpeg2000 scan", "grey"]]) {
   test(`scanned pages are drawn: ${kind}`, async ({ browser }) => {
     const p = await player(browser, "Kit");
     await open(p, title);
-    const dark = () => p.locator(".sheet canvas").first().evaluate((c: HTMLCanvasElement) => {
-      const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
-      let n = 0;
-      for (let i = 0; i < d.length; i += 4) if (d[i] < 128) n++;
-      return n / (c.width * c.height);
-    });
-    await expect.poll(dark).toBeGreaterThan(0.01);
+    await expect.poll(() => darkness(p)).toBeGreaterThan(0.01);
   });
 }
 

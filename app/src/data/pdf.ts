@@ -1,5 +1,5 @@
 // Opening PDFs and turning their pages into pictures.
-import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { getDocument, GlobalWorkerOptions, PDFWorker, type PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import type { Box } from "../core/marks";
 
@@ -7,6 +7,11 @@ GlobalWorkerOptions.workerSrc = workerUrl;
 // Put there by vite.config.ts. The whole address is needed: pdf.js asks for them from its worker, which is in another
 // folder, and without the decoders in wasm/ scanned pages come out blank
 const FILES = new URL(`${import.meta.env.BASE_URL}pdfjs/`, location.href).href;
+
+// Loaded when the app starts, not when the first score is opened: by then the group's server may be off, and over home
+// Wi-Fi the browser keeps no copy of the app to fall back on (README.md, "What works over home Wi-Fi")
+const engine = new PDFWorker();
+for (const decoder of ["openjpeg.wasm", "jbig2.wasm"]) void fetch(`${FILES}wasm/${decoder}`).then((r) => r.arrayBuffer()).catch(() => {});
 
 const MAX_PIXELS = 16e6; // Safari refuses much larger canvases
 const KEEP = 8; // pages
@@ -21,6 +26,7 @@ export class Pdf {
   static async open(data: ArrayBuffer): Promise<Pdf> {
     const doc = await getDocument({
       data: data.slice(0), // pdf.js takes the buffer over
+      worker: engine,
       cMapUrl: `${FILES}cmaps/`, standardFontDataUrl: `${FILES}standard_fonts/`, wasmUrl: `${FILES}wasm/`, iccUrl: `${FILES}iccs/`,
     }).promise;
     const pages = await Promise.all(Array.from({ length: doc.numPages }, async (_, i) => {
