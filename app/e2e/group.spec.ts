@@ -1,35 +1,5 @@
-import { expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
-
-const button = (p: Page, name: string | RegExp) => p.getByRole("button", { name, exact: typeof name === "string" });
-const ink = (p: Page) => p.locator(".sheet .ink .mark, .sheet .highlights .mark");
-
-async function player(browser: Browser, name: string, options: BrowserContextOptions = {}, code = "PLAYERS1") {
-  const context = await browser.newContext(options);
-  const page = await context.newPage();
-  page.on("pageerror", (e) => { throw e; });
-  await page.goto("/");
-  await page.getByLabel("Your name").fill(name);
-  await page.getByLabel("Group code").fill(code.toLowerCase());
-  await button(page, "Join").click();
-  await expect(page.getByRole("heading", { name: "Ceilidh Band" })).toBeVisible();
-  return page;
-}
-async function open(p: Page, title: string) {
-  await p.getByRole("link", { name: title }).click();
-  await expect(p.locator(".sheet canvas").first()).toBeVisible();
-}
-async function at(p: Page, x: number, y: number, n = 0): Promise<[number, number]> {
-  const b = (await p.locator(`.sheet[data-page="${n}"]`).boundingBox())!;
-  return [b.x + x * b.width, b.y + y * b.width];
-}
-async function draw(p: Page, points: [number, number][], n = 0) {
-  await p.mouse.move(...(await at(p, ...points[0], n)));
-  await p.mouse.down();
-  for (const q of points.slice(1)) await p.mouse.move(...(await at(p, ...q, n)), { steps: 5 });
-  await p.mouse.up();
-}
-const tap = async (p: Page, x: number, y: number, n = 0) => p.mouse.click(...(await at(p, x, y, n)));
-const where = (p: Page) => p.locator(".where").innerText();
+import { expect, test, type Page } from "@playwright/test";
+import { at, button, draw, ink, open, player, tap, where } from "./helpers";
 
 test("marks are sorted after playing, and only the shared ones reach the others", async ({ browser }) => {
   const ann = await player(browser, "Ann"), ben = await player(browser, "Ben");
@@ -89,7 +59,7 @@ test("marks are sorted after playing, and only the shared ones reach the others"
 });
 
 test("others' marks can be hidden but not changed, and the leader can take them down", async ({ browser }) => {
-  const cat = await player(browser, "Cat"), lee = await player(browser, "Lee", {}, "LEADERLEADER"), dan = await player(browser, "Dan");
+  const cat = await player(browser, "Cat"), lee = await player(browser, "Lee", {}, true), dan = await player(browser, "Dan");
   for (const p of [cat, lee, dan]) await open(p, "Irish Washerwoman");
   await button(cat, "Music symbols").click();
   await cat.getByRole("radio", { name: "The group" }).click();
@@ -228,8 +198,9 @@ test("chord files from the chord tools become marks to sort", async ({ browser }
   const p = await player(browser, "Ida");
   await p.locator('input[accept*="json"]').setInputFiles("e2e/Swallowtail Jig.json");
   await expect(p.getByRole("status")).toContainText("3 chords added to Swallowtail Jig");
+  await button(p, "Close").click();
   await p.locator('input[accept*="json"]').setInputFiles("e2e/Swallowtail Jig.json"); // again: replaced, not doubled
-  await expect(button(p, "Sort 3 marks")).toBeVisible();
+  await expect(p.getByRole("status")).toContainText("3 chords added to Swallowtail Jig");
   await button(p, "Sort 3 marks").click();
   await expect(p.locator("text.chord", { hasText: "Bm7" })).toBeVisible();
   await button(p, "Keep all 3 private").click();

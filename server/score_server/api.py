@@ -1,10 +1,13 @@
 """The group's API, as a Flask blueprint so that another app can take it in.
 
-It is given three things, and knows nothing else about its surroundings:
+It is given these, and knows nothing else about its surroundings:
 
-    store       keeps members and marks (store.py)
-    library     the group's scores (library.py)
-    who()       the member making this request, {"id", "group_id", "name", "role"}, or None
+    store           keeps members, marks and setlists (store.py)
+    library         the group's scores (library.py)
+    who()           the member making this request, {"id", "group_id", "name", "role"}, or None
+    linked(member)  optional: setlists made somewhere else, such as the concerts in Band PDF Manager, as this member
+                    should see them: [{"id", "name", "source", "items": [{"id", "score", "note"}]}]. A piece that
+                    has no part for this member has score None and says so in its note
 """
 import math
 import re
@@ -15,6 +18,7 @@ from flask import Blueprint, g, jsonify, request, send_file
 MAX_BATCH = 500
 MAX_POINTS = 20000
 MAX_TEXT = 500
+MAX_ITEMS = 300
 MAX_REV = 10**9
 ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
@@ -74,7 +78,22 @@ def check_mark(m):
                                      "edition", "created", "origin", "bar")}, "content": content}, None
 
 
-def group_blueprint(store, library, who):
+def check_items(items):
+    """A setlist's items with only the fields we know, or None if they aren't right."""
+    if not isinstance(items, list) or len(items) > MAX_ITEMS:
+        return None
+    made = []
+    for i in items:
+        if not isinstance(i, dict) or not isinstance(i.get("id"), str) or not ID.fullmatch(i["id"]) \
+                or not isinstance(i.get("note"), str) or len(i["note"]) > MAX_TEXT \
+                or not (i.get("score") is None or isinstance(i["score"], str) and ID.fullmatch(i["score"])) \
+                or not all(i.get(k) is None or _whole(i[k], 1, 100000) for k in ("from", "to")):
+            return None
+        made.append({k: i.get(k) for k in ("id", "score", "note", "from", "to")})
+    return made
+
+
+def group_blueprint(store, library, who, linked=None):
     bp = Blueprint("group", __name__)
 
     def member_only(f):
@@ -139,5 +158,32 @@ def group_blueprint(store, library, who):
             if reason:
                 refused[str(sent.get("id") if isinstance(sent, dict) else sent)[:64]] = reason
         return jsonify({"refused": refused})
+
+    @bp.get("/setlists")
+    @member_only
+    def get_setlists():
+        made = [{**{k: s[k] for k in ("id", "name", "source")}, "items": [{"from": None, "to": None, **i} for i in s["items"]]}
+                for s in (linked(g.member) if linked else [])]
+        return jsonify({"setlists": store.setlists(g.member["group_id"]), "linked": made})
+
+    #body: {base, name, items}. 409 with the setlist as it is now (or null) if someone else changed or deleted it
+    @bp.put("/setlists/<string:setlist_id>")
+    @member_only
+    def put_setlist(setlist_id):
+        body = request.get_json(silent=True)
+        body = body if isinstance(body, dict) else {}
+        name, items = body.get("name"), check_items(body.get("items"))
+        if not ID.fullmatch(setlist_id) or not isinstance(name, str) or not 0 < len(name.strip()) <= 80 \
+                or items is None or not _whole(body.get("base"), 0, MAX_REV):
+            return _error("bad_setlist", "This setlist couldn't be read.", 400)
+        now, taken = store.put_setlist(g.member, setlist_id, body["base"], name.strip(), items)
+        return jsonify({"setlist": now}), 200 if taken else 409
+
+    @bp.delete("/setlists/<string:setlist_id>")
+    @member_only
+    def delete_setlist(setlist_id):
+        if not store.delete_setlist(g.member, setlist_id):
+            return _error("not_yours", "Only the person who made this setlist, or the leader, can delete it.", 403)
+        return jsonify({})
 
     return bp

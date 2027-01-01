@@ -19,7 +19,7 @@ APP = os.path.normpath(os.path.join(HERE, "..", "..", "app", "dist"))
 JOIN_TRIES, JOIN_WINDOW = 10, 60  # wrong codes allowed from one address in this many seconds
 
 
-def create_app(store, library, app_folder=APP):
+def create_app(store, library, app_folder=APP, linked=None):
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
     wrong = defaultdict(deque)
@@ -28,7 +28,7 @@ def create_app(store, library, app_folder=APP):
         kind, _, token = request.headers.get("Authorization", "").partition(" ")
         return store.member_with_token(token) if kind == "Bearer" and token else None
 
-    app.register_blueprint(group_blueprint(store, library, who), url_prefix="/api")
+    app.register_blueprint(group_blueprint(store, library, who, linked), url_prefix="/api")
 
     #body: {code, name}. The group's code makes a member; the leader's code makes a leader
     @app.post("/api/join")

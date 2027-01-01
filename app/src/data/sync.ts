@@ -1,9 +1,11 @@
 // Talks to the group's server: sends this device's shared marks, and fetches everyone else's.
 import { receive, toSend, type LocalMark, type Mark } from "../core/marks";
+import { copyOf, type Item, type Setlist } from "../core/setlists";
 import type { Db, Score } from "./db";
 
 export interface Member { id: string; name: string; role: "leader" | "member" }
 export interface Group { id: string; name: string; me: string; role: Member["role"]; members: Member[]; join_code?: string }
+export interface GroupList { id: string; name: string; author: string; rev: number; items: Item[] }
 export type Remote = Mark & { removed?: boolean };
 
 export class ApiError extends Error {
@@ -14,14 +16,14 @@ export const isOffline = (e: unknown) => e instanceof ApiError && e.code === "of
 export type Fetch = (path: string, init?: RequestInit) => Promise<Response>;
 
 export function makeApi(token: string | null, send: Fetch = (p, i) => fetch(p, i)) {
-  const call = async (path: string, init: RequestInit = {}) => {
+  const call = async (path: string, init: RequestInit = {}, expected: number[] = []) => {
     let r: Response;
     try {
       r = await send(`/api${path}`, { ...init, headers: { ...init.headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
     } catch {
       throw new ApiError("offline", "The group's server can't be reached. Your marks are kept here and will be sent later.");
     }
-    if (r.ok) return r;
+    if (r.ok || expected.includes(r.status)) return r;
     const e = await r.json().catch(() => null);
     throw new ApiError(e?.code ?? "offline", e?.description ?? "The group's server isn't answering properly. Try again shortly.");
   };
@@ -43,6 +45,14 @@ export function makeApi(token: string | null, send: Fetch = (p, i) => fetch(p, i
       return { data: await r.arrayBuffer(), edition: r.headers.get("X-Edition") ?? "" };
     },
     marks: (since: number): Promise<{ marks: Remote[]; next: number; more: boolean }> => json(`/marks?since=${since}`),
+    setlists: (): Promise<{ setlists: GroupList[]; linked: (Pick<GroupList, "id" | "name" | "items"> & { source: string })[] }> => json("/setlists"),
+    // the setlist as the group has it now, and whether our change is in it
+    putSetlist: async (s: Setlist): Promise<{ now: GroupList | null; taken: boolean }> => {
+      const body = JSON.stringify({ base: s.rev, name: s.name, items: s.items });
+      const r = await call(`/setlists/${s.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body }, [409]);
+      return { now: (await r.json()).setlist, taken: r.ok };
+    },
+    deleteSetlist: async (id: string) => { await call(`/setlists/${id}`, { method: "DELETE" }); },
     send: async (marks: Mark[]): Promise<Record<string, string>> => (await post("/marks", { marks })).refused,
   };
 }
@@ -90,4 +100,49 @@ export async function pull(db: Db, api: Api, now = Date.now()): Promise<LocalMar
     more = got.more;
   }
   return changed;
+}
+
+// Bring the group's setlists and this device's into step. Returns anything the person should be told.
+//
+// Anyone may change a group setlist, so two people can change one at once. The first change to arrive stands, and the
+// other is kept as a list of that person's own: nobody's work is thrown away, and nobody's is silently replaced.
+export async function syncSetlists(db: Db, api: Api, me: string): Promise<string[]> {
+  const told: string[] = [];
+  for (const sent of await db.getAll("setlists")) {
+    if (sent.kind !== "group" || !sent.dirty) continue;
+    if (sent.deleted) {
+      try { await api.deleteSetlist(sent.id); } catch (e) {
+        if (!(e instanceof ApiError) || e.code !== "not_yours") throw e;
+        told.push(e.message);
+      }
+      await db.delete("setlists", sent.id); // it comes back below if the group still has it
+      continue;
+    }
+    const { now, taken } = await api.putSetlist(sent);
+    const tx = db.transaction("setlists", "readwrite");
+    const here = await tx.store.get(sent.id);
+    if (here && taken) void tx.store.put({ ...here, rev: now!.rev, author: now!.author, dirty: here.changes !== sent.changes });
+    else if (here) {
+      const name = `${here.name.slice(0, 68)} (my version)`;
+      if (!here.deleted) {
+        void tx.store.put(copyOf(here, name, "mine", me));
+        told.push(`Someone else ${now ? "changed" : "deleted"} the setlist “${sent.name}” while you were changing it. Yours is kept as “${name}”.`);
+      }
+      void tx.store.delete(sent.id);
+    }
+    await tx.done;
+  }
+
+  const got = await api.setlists();
+  const tx = db.transaction("setlists", "readwrite");
+  const here = new Map((await tx.store.getAll()).map((s) => [s.id, s]));
+  const theirs: Setlist[] = [
+    ...got.setlists.map((s): Setlist => ({ ...s, kind: "group", dirty: false, deleted: false, changes: 0, source: null })),
+    ...got.linked.map((s): Setlist => ({ ...s, id: `linked-${s.id}`, kind: "linked", author: "", rev: 0, dirty: false, deleted: false, changes: 0 })),
+  ];
+  for (const s of theirs) { if (!here.get(s.id)?.dirty) void tx.store.put(s); }
+  const listed = new Set(theirs.map((s) => s.id));
+  for (const s of here.values()) if (s.kind !== "mine" && !s.dirty && !listed.has(s.id)) void tx.store.delete(s.id);
+  await tx.done;
+  return told;
 }

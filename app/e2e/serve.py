@@ -1,4 +1,4 @@
-"""The group server for the whole-app tests: a fresh group each run, with codes the tests know."""
+"""The group server for the whole-app tests. Any code makes a group the first time it is used, so each test has its own."""
 import os
 import sys
 import tempfile
@@ -13,6 +13,24 @@ from score_server.store import Store
 
 with tempfile.TemporaryDirectory() as folder:
     store = Store(os.path.join(folder, "db.sqlite3"))
-    group = store.create_group("Ceilidh Band")
-    store._db.execute("UPDATE groups SET join_code = 'PLAYERS1', leader_code = 'LEADERLEADER'")
-    serve(create_app(store, FolderLibrary(store, os.path.join(HERE, "scores"))), host="127.0.0.1", port=5066)
+    join = store.join
+
+    def join_any(code, name):
+        code = code.upper().removesuffix("-LEADER")
+        if not store._row("SELECT id FROM groups WHERE join_code = ?", code):
+            group = store.create_group("Ceilidh Band")
+            store._db.execute("UPDATE groups SET join_code = ?, leader_code = ? WHERE id = ?", (code, code + "-LEADER", group["id"]))
+        return None
+
+    store.join = lambda code, name: join_any(code, name) or join(code, name)
+    library = FolderLibrary(store, os.path.join(HERE, "scores"))
+
+    #stands in for Band PDF Manager: one concert, with a piece that has no part for anyone here
+    def linked(member):
+        ids = {s["title"]: s["id"] for s in library.scores(member["group_id"])}
+        return [{"id": "c1", "name": "Spring concert", "source": "Band PDF Manager", "items": [
+            {"id": "p1", "score": ids["Irish Washerwoman"], "note": ""},
+            {"id": "p2", "score": None, "note": "Sleigh Ride: no part for you"},
+            {"id": "p3", "score": ids["Swallowtail Jig"], "note": ""}]}]
+
+    serve(create_app(store, library, linked=linked), host="127.0.0.1", port=int(os.environ.get("E2E_PORT", 5066)))

@@ -52,6 +52,15 @@ CREATE TABLE IF NOT EXISTS marks (
     PRIMARY KEY (group_id, id)
 );
 CREATE INDEX IF NOT EXISTS marks_by_seq ON marks (group_id, seq);
+CREATE TABLE IF NOT EXISTS setlists (
+    group_id TEXT NOT NULL REFERENCES groups (id),
+    id       TEXT NOT NULL,
+    name     TEXT NOT NULL,
+    author   TEXT NOT NULL,
+    rev      INTEGER NOT NULL,                -- goes up by one with every change
+    items    TEXT NOT NULL,                   -- JSON, in playing order
+    PRIMARY KEY (group_id, id)
+);
 """
 
 
@@ -176,3 +185,39 @@ class Store:
                        (group_id, mark["id"], score, author, mark["rev"], mark["device"], int(taking_down), seq,
                         json.dumps(kept, separators=(",", ":"))))
         return None
+
+    # ---- setlists ----
+
+    def setlists(self, group_id):
+        return [{**r, "items": json.loads(r["items"])}
+                for r in self._rows("SELECT id, name, author, rev, items FROM setlists WHERE group_id = ? ORDER BY rowid", group_id)]
+
+    def put_setlist(self, member, setlist_id, base, name, items):
+        """Store a setlist that was changed from version `base` (0 for a new one).
+
+        Any member may change any of them, so two people can change one at once. Returns (the setlist as it is now,
+        whether this change is in it). When it isn't, someone else got there first.
+        """
+        group_id = member["group_id"]
+        stored = json.dumps(items, separators=(",", ":"))
+        with self._change() as db:
+            now = db.execute("SELECT name, author, rev, items FROM setlists WHERE group_id = ? AND id = ?",
+                             (group_id, setlist_id)).fetchone()
+            # sent before, when the answer got lost on the way back
+            same = bool(now) and (now["name"], now["items"]) == (name, stored)
+            taken = same or (now["rev"] if now else 0) == base
+            if taken and not same:
+                db.execute("INSERT INTO setlists VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (group_id, id) "
+                           "DO UPDATE SET name = excluded.name, rev = excluded.rev, items = excluded.items",
+                           (group_id, setlist_id, name, now["author"] if now else member["id"], base + 1, stored))
+        return next((s for s in self.setlists(group_id) if s["id"] == setlist_id), None), taken
+
+    #only its author or the leader. Returns False if it is someone else's; one that is gone already is fine
+    def delete_setlist(self, member, setlist_id):
+        with self._change() as db:
+            now = db.execute("SELECT author FROM setlists WHERE group_id = ? AND id = ?",
+                             (member["group_id"], setlist_id)).fetchone()
+            if now and now["author"] != member["id"] and member["role"] != LEADER:
+                return False
+            db.execute("DELETE FROM setlists WHERE group_id = ? AND id = ?", (member["group_id"], setlist_id))
+        return True

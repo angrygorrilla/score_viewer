@@ -68,6 +68,47 @@ button.to-sort { min-height: 36px; font-size: 14px; white-space: nowrap; }
 .join form { display: grid; gap: 14px; margin-top: 8px; }
 .join label { display: grid; gap: 4px; font-weight: 700; }
 
+/* ---- setlists ---- */
+a.button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 14px; border-radius: 6px; text-decoration: none; font-weight: 700; background: var(--text); color: var(--ground); gap: 7px; }
+.library section h2 { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 50px; }
+.library section h2 button { font-weight: 400; font-size: 14px; min-height: 40px; }
+.sets .hint { padding: 12px 0; }
+.sets small { white-space: nowrap; }
+.whose { min-width: 84px; text-align: right; }
+.set > header { display: grid; justify-items: start; gap: 4px; }
+.set > header .quiet { margin-left: -12px; }
+.set .name { font-size: 28px; font-weight: 700; }
+.songs { display: flex; flex-direction: column; list-style: none; margin: 8px 0 0; padding: 0; border-top: 2px solid var(--text); }
+.songs li { display: flex; align-items: center; gap: 10px; min-height: 60px; border-bottom: 1px solid var(--line); background: var(--ground); }
+.songs li.lifted { background: var(--press); position: relative; z-index: 1; }
+.songs.dragging { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+.songs .number { width: 30px; text-align: right; color: var(--quiet); font-variant-numeric: tabular-nums; flex: none; }
+.songs .song { flex: 1; min-width: 0; display: grid; gap: 2px; padding: 8px 0; align-self: stretch; align-content: center; }
+.songs a { color: inherit; text-decoration: none; }
+.songs a:hover .title { text-decoration: underline; text-underline-offset: 3px; }
+.songs .title { font-size: 19px; }
+.songs .gone { color: var(--quiet); font-size: 16px; }
+.songs .heading h2 { font-size: 17px; padding-top: 14px; }
+.songs .heading { border-bottom-color: var(--text); }
+.songs .details { display: flex; gap: 6px; }
+.songs .details input { font-size: 15px; }
+.songs .details .page-box { width: 104px; flex: none; }
+.handle { border-color: transparent; background: none; color: var(--quiet); padding: 0 8px; cursor: grab; touch-action: none; }
+.adding ul { border-top: 1px solid var(--line); max-height: 420px; overflow: auto; }
+.adding .add { flex: 1; display: flex; align-items: center; gap: 10px; border: 0; background: none; text-align: left; padding: 8px 4px; min-height: 52px; }
+.adding .add .title { font-size: 17px; }
+.adding .hint { padding: 8px 0; }
+.adding .new-marks { margin: 12px 0; }
+.adding .pencil { max-width: 300px; }
+.song-list { list-style: none; margin: 0; padding: 0; }
+.song-list button { width: 100%; display: flex; gap: 10px; align-items: center; text-align: left; border: 0; }
+.song-list span { min-width: 22px; text-align: right; color: var(--quiet); }
+.song-list [aria-current] { background: var(--press); font-weight: 700; }
+.music { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.set-strip { display: flex; justify-content: space-between; gap: 20px; height: 32px; padding: 0 12px; align-items: center; background: #1d2529; color: #fff; font-size: 16px; flex: none; }
+.set-strip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bare .set-strip { padding-bottom: env(safe-area-inset-bottom); height: calc(32px + env(safe-area-inset-bottom)); }
+
 /* ---- the open score ---- */
 .reader, .review { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--stand); overscroll-behavior: none; }
 .bar { display: flex; align-items: center; gap: 8px; padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left)); background: var(--ground); border-bottom: 1px solid var(--line); }
@@ -177,4 +218,7 @@ button.to-sort { min-height: 36px; font-size: 14px; white-space: nowrap; }
   .review .bar h1 { margin-right: auto; }
   .library section li { gap: 8px; }
   .held { display: none; }
+  .songs .details { flex-wrap: wrap; }
+  .bar .songs-button { font-size: 14px; padding: 0 8px; }
+  .bar .songs-button .icon { display: none; }
 }

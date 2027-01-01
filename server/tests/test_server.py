@@ -56,7 +56,7 @@ class ServerTest(unittest.TestCase):
 
 class Members(ServerTest):
     def test_everything_needs_a_member(self):
-        for path in ("group", "scores", "scores/x/file", "marks"):
+        for path in ("group", "scores", "scores/x/file", "marks", "setlists"):
             self.assertEqual(self.http.get(f"/api/{path}").status_code, 401)
             self.assertEqual(self.http.get(f"/api/{path}", headers={"Authorization": "Bearer nope"}).status_code, 401)
         self.assertEqual(self.http.post("/api/marks", json={"marks": []}).status_code, 401)
@@ -143,6 +143,73 @@ class Marks(ServerTest):
     def test_unknown_fields_are_dropped(self):
         self.post(self.ann, self.mark(self.ann_id, dirty=True, note="x", content={**self.mark("")["content"], "extra": 1}))
         self.assertEqual(self.seen(self.ben)["marks"], [self.mark(self.ann_id)])
+
+
+class Setlists(ServerTest):
+    SONG = {"id": "i1", "score": "s1", "note": "3 times", "from": None, "to": None}
+
+    def put(self, as_, base, name="Gig", items=None, id_="set1"):
+        r = self.http.put(f"/api/setlists/{id_}", json={"base": base, "name": name, "items": [self.SONG] if items is None else items}, headers=as_)
+        return r.status_code, r.json.get("setlist", r.json.get("code"))
+
+    def lists(self, as_):
+        return self.http.get("/api/setlists", headers=as_).json["setlists"]
+
+    def test_anyone_can_change_one_in_turn(self):
+        status, made = self.put(self.ann, 0)
+        self.assertEqual((status, made["rev"], made["author"]), (200, 1, self.ann_id))
+        status, made = self.put(self.ben, 1, "Gig on Friday")
+        self.assertEqual((status, made["rev"], made["author"]), (200, 2, self.ann_id))
+        self.assertEqual([(s["name"], s["items"]) for s in self.lists(self.ann)], [("Gig on Friday", [self.SONG])])
+
+    def test_a_change_made_on_an_old_version_is_not_taken(self):
+        self.put(self.ann, 0)
+        self.put(self.ben, 1, "Ben's")
+        status, now = self.put(self.ann, 1, "Ann's")
+        self.assertEqual((status, now["name"], now["rev"]), (409, "Ben's", 2))
+        self.assertEqual(self.put(self.ann, 0, "Ann's")[0], 409)
+
+    def test_sending_the_same_change_twice_is_fine(self):
+        self.put(self.ann, 0)
+        status, now = self.put(self.ann, 0)
+        self.assertEqual((status, now["rev"]), (200, 1))
+
+    def test_deleting(self):
+        self.put(self.ann, 0)
+        delete = lambda as_: self.http.delete("/api/setlists/set1", headers=as_).status_code
+        self.assertEqual([delete(self.ben), delete(self.lee), delete(self.ann)], [403, 200, 200])
+        self.assertEqual(self.lists(self.ann), [])
+        self.assertEqual(self.put(self.ben, 1), (409, None))  # he was changing it meanwhile
+
+    def test_bad_setlists(self):
+        for items in (None, "x", [None], [{}], [{**self.SONG, "id": "a b"}], [{**self.SONG, "from": 0}], [{**self.SONG, "note": 5}], [self.SONG] * 301):
+            with self.subTest(items if items is None or len(items) < 9 else "many"):
+                r = self.http.put("/api/setlists/set1", json={"base": 0, "name": "x", "items": items}, headers=self.ann)
+                self.assertEqual(r.status_code, 400)
+        self.assertEqual([self.put(self.ann, 0, n)[0] for n in ("", "  ", "x" * 81, None)], [400] * 4)
+        self.assertEqual(self.http.put("/api/setlists/set1", json=[1], headers=self.ann).status_code, 400)
+
+    def test_groups_do_not_see_each_other(self):
+        zoe, _ = self.join("Zoe", self.store.create_group("Other")["join_code"])
+        self.put(self.ann, 0)
+        self.assertEqual(self.lists(zoe), [])
+        self.assertEqual(self.http.delete("/api/setlists/set1", headers=zoe).status_code, 200)
+        self.assertEqual(len(self.lists(self.ann)), 1)
+
+    #what Band PDF Manager will supply: its concerts, with each player's own part of each score
+    def test_linked_setlists_are_each_members_own(self):
+        concert = {"id": "c1", "name": "Christmas 2026", "score_ids": ["sleigh", "nutcracker"]}
+        parts = {"sleigh": {"Ann": "sleigh-trumpet1", "Ben": "sleigh-tuba"}, "nutcracker": {"Ann": "nut-trumpet1"}}
+
+        def linked(member):
+            return [{"id": concert["id"], "name": concert["name"], "source": "Band PDF Manager", "items": [
+                {"id": s, "score": parts[s].get(member["name"]), "note": "" if member["name"] in parts[s] else f"{s}: no part for you"}
+                for s in concert["score_ids"]]}]
+        http = create_app(self.store, self.library, linked=linked).test_client()
+        get = lambda as_: http.get("/api/setlists", headers=as_).json["linked"][0]
+        self.assertEqual([i["score"] for i in get(self.ann)["items"]], ["sleigh-trumpet1", "nut-trumpet1"])
+        self.assertEqual([(i["score"], i["note"]) for i in get(self.ben)["items"]], [("sleigh-tuba", ""), (None, "nutcracker: no part for you")])
+        self.assertEqual(get(self.ann)["items"][0]["from"], None)
 
 
 class Library(ServerTest):
