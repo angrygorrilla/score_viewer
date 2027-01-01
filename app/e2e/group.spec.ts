@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { at, button, draw, ink, open, player, tap, where } from "./helpers";
+import { at, box, button, draw, ink, open, player, tap, where } from "./helpers";
 
 test("marks are sorted after playing, and only the shared ones reach the others", async ({ browser }) => {
   const ann = await player(browser, "Ann"), ben = await player(browser, "Ben");
@@ -28,7 +28,7 @@ test("marks are sorted after playing, and only the shared ones reach the others"
 
   await button(ann, "Back to scores").click();
   await expect(ann.getByRole("heading", { name: "Who should see your marks?" })).toBeVisible();
-  const text = (await ann.locator("text", { hasText: "My secret note" }).boundingBox())!;
+  const text = await box(ann.locator("text", { hasText: "My secret note" }));
   await ann.mouse.click(text.x + text.width / 2, text.y + text.height / 2);
   await button(ann, "Keep 1 selected private").click();
   await button(ann, "Share all 2").click();
@@ -42,16 +42,16 @@ test("marks are sorted after playing, and only the shared ones reach the others"
   expect(heard.join()).not.toContain("secret");
 
   // the same place on the page for both
-  const box = async (p: Page) => { const s = (await p.locator(".sheet").boundingBox())!, c = (await p.locator("text.chord").boundingBox())!; return [(c.x - s.x) / s.width, (c.y - s.y) / s.width]; };
-  const seen = await box(ben);
+  const place = async (p: Page) => { const s = await box(p.locator(".sheet")), c = await box(p.locator("text.chord")); return [(c.x - s.x) / s.width, (c.y - s.y) / s.width]; };
+  const seen = await place(ben);
   await open(ann, "Swallowtail Jig");
   await expect(ink(ann)).toHaveCount(3);
-  const made = await box(ann);
+  const made = await place(ann);
   expect(seen[0]).toBeCloseTo(made[0], 2); expect(seen[1]).toBeCloseTo(made[1], 2);
 
   // Ann takes the chord back: it goes for Ben and stays for her
   await button(ann, "Select and move").click();
-  const chord = (await ann.locator("text.chord").boundingBox())!;
+  const chord = await box(ann.locator("text.chord"));
   await ann.mouse.click(chord.x + chord.width / 2, chord.y + chord.height / 2);
   await ann.getByRole("radio", { name: "Just me" }).click();
   await expect(ink(ben)).toHaveCount(1, { timeout: 15_000 });
@@ -143,7 +143,7 @@ test("drawing, erasing, moving and undo", async ({ browser }) => {
 
   await button(p, "Select and move").click();
   await draw(p, [[0.25, 0.3], [0.25, 0.5]]);
-  const top = async () => { const s = (await p.locator('.sheet[data-page="0"]').boundingBox())!, m = (await ink(p).first().locator("path").first().boundingBox())!; return (m.y - s.y) / s.width; };
+  const top = async () => { const s = (await p.locator('.sheet[data-page="0"]').boundingBox())!, m = await box(ink(p).first().locator("path").first()); return (m.y - s.y) / s.width; };
   expect(await top()).toBeCloseTo(0.5, 1);
   await button(p, "Undo").click(); expect(await top()).toBeCloseTo(0.3, 1);
 
@@ -159,20 +159,23 @@ test("drawing, erasing, moving and undo", async ({ browser }) => {
   await expect(ink(p)).toHaveCount(1);
 });
 
-test("everything works with no connection, and catches up after", async ({ browser }) => {
+test("everything works with no connection, and catches up after", async ({ browser, browserName }) => {
+  // Playwright's WebKit can't load a page with no connection, whatever the page has kept. Opening the app offline on an
+  // iPad has to be tried on an iPad
+  const reload = async (p: Page) => { if (browserName !== "webkit") await p.reload(); };
   const gus = await player(browser, "Gus"), hal = await player(browser, "Hal");
   await button(gus, /Download/).click();
   await expect(button(gus, /Download/)).toHaveCount(0);
   await gus.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   await gus.context().setOffline(true);
-  await gus.reload();
+  await reload(gus);
   await open(gus, "Irish Washerwoman");
   const before = await ink(gus).count();
   await button(gus, "Highlighter").click();
   await gus.getByRole("radio", { name: "The group" }).click();
   await draw(gus, [[0.1, 0.3], [0.5, 0.3]]);
   await expect(ink(gus)).toHaveCount(before + 1);
-  await gus.reload();
+  await reload(gus);
   await expect(ink(gus)).toHaveCount(before + 1);
   await open(hal, "Irish Washerwoman");
   await expect(ink(hal)).toHaveCount(before);

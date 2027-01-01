@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type BrowserContext, type BrowserContextOptions, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
 
 export const button = (p: Page, name: string | RegExp) => p.getByRole("button", { name, exact: typeof name === "string" });
 export const ink = (p: Page) => p.locator(".sheet .ink .mark, .sheet .highlights .mark");
@@ -42,3 +42,5 @@ export async function draw(p: Page, points: [number, number][], n = 0) {
 export const tap = async (p: Page, x: number, y: number, n = 0) => p.mouse.click(...(await at(p, x, y, n)));
 export const where = (p: Page) => p.locator(".where").innerText();
 export const playing = async (p: Page, title: string) => { await expect(p.locator(".bar h1")).toHaveText(title); await expect(p.locator(".sheet canvas").first()).toBeVisible(); };
+// Where a mark is on the screen, as the browser says. Playwright's boundingBox is wrong for SVG text in WebKit
+export const box = (l: Locator) => l.evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; });
