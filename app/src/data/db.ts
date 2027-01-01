@@ -36,5 +36,6 @@ export const openDb = (name = "score-viewer"): Promise<Db> =>
 export async function saveMarks(db: Db, marks: LocalMark[]) {
   const tx = db.transaction("marks", "readwrite");
   for (const m of marks) void (isGone(m) ? tx.store.delete(m.id) : tx.store.put(m));
+  tx.commit(); // at once, rather than when the browser gets round to it: the page may be about to close
   await tx.done;
 }

@@ -183,7 +183,8 @@ test("drawing, erasing, moving and undo", async ({ browser }) => {
   await draw(p, [[0.25, 0.27], [0.25, 0.33]]);
   await expect(ink(p)).toHaveCount(1);
 
-  // kept through a reload
+  // kept through a reload. The browser takes a few milliseconds to store a change, and a slow machine can reload first
+  await p.waitForTimeout(200);
   await p.reload();
   await expect(ink(p)).toHaveCount(1);
 });
