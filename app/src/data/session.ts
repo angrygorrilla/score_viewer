@@ -94,8 +94,7 @@ export class Session {
     await this.db.put("settings", this.group, "group");
     void navigator.storage?.persist?.();
     this.connection = "on";
-    this.changed();
-    await this.sync();
+    await this.sync(); // the list would be empty before this, so the screen only changes after it
   }
 
   // Forget the group on this device, with its scores and everything marked on them
