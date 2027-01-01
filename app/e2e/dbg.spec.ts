@@ -1,0 +1,21 @@
+import { expect, test } from "@playwright/test";
+import { button, ink, open, player, tap } from "./helpers";
+test("dbg", async ({ browser }) => {
+  const p = await player(browser, "Ann");
+  await open(p, "Swallowtail Jig");
+  await button(p, "Text").click();
+  await tap(p, 0.6, 0.55);
+  await p.getByPlaceholder("Write on the score").fill("My secret note");
+  await button(p, "Put text").click();
+  await expect(ink(p)).toHaveCount(1);
+  await button(p, "Back to scores").click();
+  await expect(p.getByRole("heading", { name: "Who should see your marks?" })).toBeVisible();
+  await p.evaluate(() => { for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) addEventListener(t, (e) => { const q = e as PointerEvent; ((window as any).L ??= []).push([t, q.pointerType, Math.round(q.clientX), Math.round(q.clientY), (q.target as Element).className?.toString?.()]); }, true); });
+  const look = () => p.evaluate(() => { const r = (s: string) => [...document.querySelectorAll(s)].map((e) => { const b = e.getBoundingClientRect(); return [s, e.getAttribute("class"), b.x, b.y, b.width, b.height].join(" "); }); return [innerWidth, innerHeight, visualViewport?.scale, visualViewport?.offsetTop, ...r("text"), ...r("tspan"), ...r(".to-sort"), ...r(".sort-page"), ...r(".sheet"), ...r(".sheet svg"), JSON.stringify((window as any).L)].join("\n  "); });
+  console.log("BEFORE", await look());
+  const t = (await p.locator("text", { hasText: "My secret note" }).boundingBox())!;
+  console.log("BOX", JSON.stringify(t));
+  await p.mouse.click(t.x + t.width / 2, t.y + t.height / 2);
+  await p.waitForTimeout(500);
+  console.log("AFTER", await look(), await p.locator(".verdict").innerText());
+});
