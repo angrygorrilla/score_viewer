@@ -1,0 +1,4 @@
+# The same Flask as Band PDF Manager, whose server this is meant to join (docs/05-pdf-manager.md)
+Flask==2.3.3
+Werkzeug==3.1.9
+waitress==3.0.2

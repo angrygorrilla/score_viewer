@@ -1,112 +1,53 @@
 # Roadmap
 
-Each phase ends with something the group can use. The riskiest assumptions are tested first, in phase 0, before any real app code is written.
+## Built
 
-```mermaid
-flowchart LR
-    P0[0. Experiments] --> P1[1. Reader]
-    P1 --> P2[2. Marking]
-    P2 --> P3[3. Group sharing]
-    P3 --> P4[4. Chords]
-    P3 --> P5[5. Different parts]
-    P4 --> P6[6. Scans and extras]
-    P5 --> P6
-```
+The first version, tested with several players in separate browsers, online and off:
 
-## Phase 0: experiments
+- Reading: one or two pages, pedals, margin trimming, performance mode, offline scores
+- Marking: the main tools in the [spec](01-product-spec.md#marking-up-a-score), with undo
+- Sharing: private, shared and unsorted marks, the sorting screen, hiding others' marks, a leader who can remove marks
+- Chords: typed by hand, or loaded from the chord tools' files
 
-Small throwaway tests on real devices: one iPad with a Pencil, one Android tablet with a pen, and one laptop.
+## Try first, on real devices
 
-| Question | Test | Pass | If it fails |
-| --- | --- | --- | --- |
-| Can members read and write in a shared Drive folder? | Two Google accounts, one shared folder, each reading the other's files | Works after one sign-in, and still works after 8 days | Use a small server for marks |
-| Would less Drive permission be enough? | Try `drive.readonly` with `drive.file` for writing into the shared folder | New files can be created there | Use the full `drive` permission, as planned |
-| Does ink feel good? | Write quickly on a score with each pen | Musicians don't notice lag, and a resting palm leaves no marks | Use each platform's native ink layer inside Flutter |
-| Are page turns instant? | A 100-page scanned PDF in two-page view | Next page appears in under 100 ms | Prepare more pages in advance, at lower resolution |
-| Do pedals work? | At least two pedal brands on iPad and Android | No missed or doubled turns in 100 presses | Add a direct connection for that brand |
+All testing so far was in Chromium on a computer, with simulated pens and pedals. These need real hardware, and could change the plan:
 
-## Phase 1: reader
-
-- Connect to the group folder, browse scores, download for offline use
-- One-page and two-page layouts, tap, swipe, keyboard and pedal turns
-- Margin crop, performance mode, setlists on one device
-- Import images as PDFs
-
-**Done when:** one member plays a full rehearsal from the app, offline, without going back to paper.
-
-## Phase 2: marking
-
-- Pen, highlighter, eraser, colours, text, stamps, select, undo and redo
-- Manual chord entry
-- Finger and pen modes
-- Unsorted, private and shared states in the data, though nothing is shared yet
-- Private marks backed up and synced between one person's devices
-- Export PDF with marks
-
-**Done when:** marks made on a tablet line up exactly on a phone and a laptop.
-
-## Phase 3: group sharing
-
-- Create and join a group
-- Shared marks and shared setlists
-- Review marks screen, on leaving a song and at the end of a setlist
-- Show or hide marks by person and by type
-
-**Done when:** the whole group uses it for a rehearsal, including one member who is offline and syncs later, with no lost marks and no private marks exposed.
-
-**This is the first complete version.**
-
-## Phase 4: chords
-
-- Chord helper for MusicXML files
-- Suggestion review
-- Transposition and number display
-- Digital PDF experiment, with the go/no-go test in [Chord detection](03-chord-detection.md#build-order-and-gono-go-test)
-
-## Phase 5: different parts
-
-- Bar maps, with automatic detection and manual correction
-- Sharing marks by bar number across parts
-- Tap-to-jump repeats
-
-If the group plays from separate parts, do this phase before phase 4.
-
-## Phase 6: scans and extras
-
-- Chord suggestions on scanned music, if the test supports it
-- Follow the leader, half-page turns, dark mode, metronome
-- Word, Google Docs and ChordPro files
-- Other storage services
-
-## Getting it onto devices
-
-| Platform | For the group | For a public release |
+| Question | Test | If it fails |
 | --- | --- | --- |
-| iPad and iPhone | TestFlight, which needs a paid Apple developer account. Check current tester limits and build expiry | App Store review |
-| Android | Install file sent directly, or a Play testing track | A new personal Play account must first run a closed test with [12 testers for 14 days](https://support.google.com/googleplay/android-developer/answer/14151465?hl=en) |
-| Mac and Windows | Direct download | Signed installers |
+| Does the pen feel good? | Write quickly on a score, with each tablet and pen the group owns | A native drawing layer on that platform |
+| Does a resting palm leave marks? | Write for a minute with a hand on the glass | Adjust how long touches are ignored after the pen |
+| Do the pedals work? | 100 presses, with each pedal, on iPad and Android | Teach the key in settings, or support that pedal directly |
+| Is it quick enough on the oldest tablet? | Turn through the largest binder | Draw pages ahead at lower sharpness |
+| Does Safari behave? | The whole app on an iPad | Fix what it shows |
 
-A public release also needs the Google verification described in [Architecture](02-architecture.md#google-drive-access).
+## Next, in order
+
+1. **Setlists.** Ordered songs shared with the group, where the end of one song leads to the next, and marks are sorted once at the end.
+2. **Joining the PDF manager.** Login, parts and hosting: see [the integration](05-pdf-manager.md). This also brings https, and one person on several devices.
+3. **Sharing by bar.** A map of where each bar is on each part, found automatically and corrected by hand. Then a cut at bar 42 appears at bar 42 in every part.
+4. **Export a PDF with marks**, for printing or for someone without the app.
+5. **Chords from MusicXML**, and running the chord tools from the app.
+6. **Smaller things:** images as scores, half-page turns, tap-to-jump repeats, transposed chords, dark pages, a metronome.
 
 ## Risks
 
-| Risk | Impact | Response |
-| --- | --- | --- |
-| Google restricts or refuses the broad Drive permission | Sharing stops working | Storage interface allows a switch to a server. Test first, in phase 0 |
-| A private mark is shared by mistake | Lost trust | Unsorted by default, one upload function, automated tests |
-| Pen feels laggy | Musicians stop using it | Test first. Native ink layer as the fallback |
-| Chord detection is too inaccurate | Wasted effort | Manual entry comes first, and the test decides |
-| Someone replaces a PDF with a new edition | Marks land in the wrong place | Page matching, and the app asks when unsure |
-| A crash during a performance | Serious for the player | Offline by default, no sync in performance mode, reopens on the same page |
-| Sharing purchased scores breaks their licence | Legal exposure for the group | Check that the group owns enough copies. The app gives access only through the group's own folder |
+| Risk | Response |
+| --- | --- |
+| Pen delay in a browser puts musicians off | Test before building more. A native layer is possible without starting again |
+| A private mark is shared by mistake | Unsorted by default, and [three separate safeguards](02-architecture.md#keeping-private-marks-private) |
+| iPads clear a website's storage when it isn't used | The app asks the browser to keep it. Installing it, or an app store version, is safer. Shared marks are on the server either way; private ones aren't yet |
+| The server's computer is lost | Back up its `.score-viewer` folder. Hosting with the manager removes this risk |
+| Someone replaces a PDF with a new edition | The app warns anyone with marks on it |
+| Sharing purchased scores breaks their licence | The group checks it owns enough copies |
 
-## Open questions
+## Decided
 
-The first two change the plan. The rest can be settled along the way.
+- **Who it's for:** one small group now, with a paid product in mind.
+- **Same PDF or separate parts:** both. The Celtic tunes are one PDF for everyone, and the manager's bands have separate parts.
+- **Who can remove a shared mark:** its author and the leader.
 
-1. **Does everyone read the same PDF, or separate parts?** The plan assumes the same PDF. Separate parts would move phase 5 ahead of phase 4.
-2. **Is this for one group, or a public product?** The plan assumes one group or a few, under 100 people. A public product would need a server from phase 3.
-3. Which devices, pens and pedals does the group own? These decide what to test in phase 0.
-4. Are the scores mostly digital PDFs or scans? This decides how much chord detection can offer.
-5. Should any member be able to remove a shared mark, or only its author and the leader?
-6. Does anyone have a Mac for Apple builds?
+## Still open
+
+1. Which tablets, pens and pedals does the group have?
+2. Should joining the manager come before setlists? It should if the group needs the app away from home soon.
