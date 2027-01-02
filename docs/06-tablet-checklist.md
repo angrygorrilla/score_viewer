@@ -34,6 +34,15 @@ This matters most, because it could change how the app is built.
 
 Over home Wi-Fi the app can't stop the screen from sleeping. Set the tablet's own screen timeout to its longest before playing.
 
+## Adding and sorting
+
+As the leader, in a group whose scores the app keeps:
+
+- [ ] **Add scores** from the Files app, and from Google Drive or iCloud through the same window. Do their names come across?
+- [ ] Add one with the same name, and choose to replace it. Are its marks still there?
+- [ ] **Organize**: can you select and move scores with a thumb? Is anything hidden behind the bar at the bottom?
+- [ ] Open a PDF from the tablet, mark it, then **Give to the group**
+
 ## Only once it is [hosted](07-hosting.md)
 
 - [ ] Add it to the Home Screen, open it from there, and then join. Is your name still there the next time you open it?

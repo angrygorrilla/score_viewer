@@ -10,6 +10,8 @@ The first version, tested with several players in separate browsers, online and 
 - Chords: typed by hand, or loaded from the chord tools' files
 
 - Setlists: your own, the group's, and linked ones, played straight through
+- [Collections](09-drive-and-collections.md), and adding, replacing and sorting scores in the app
+- Scores in the app's own storage, or a Google Drive folder
 - Hosting: a container for Google Cloud Run, scores from a shared Google Drive folder, and a script that sets it up. Not yet tried on a real Google project
 
 Every whole-app test runs as a computer, as an Android tablet and as an iPad. The iPad one uses WebKit, the engine Safari is built on, which is close to a real iPad but not the same.
@@ -21,12 +23,11 @@ Every whole-app test runs as a computer, as an Android tablet and as an iPad. Th
 ## Next, in order
 
 1. **Going live.** [Follow the steps](08-go-live.md) and try it with the group. This brings https.
-2. **Adding scores and collections in the app**, by connecting Google Drive: see [the plan](09-drive-and-collections.md).
-3. **Joining the PDF manager.** Login, parts, and concerts as setlists: see [the integration](05-pdf-manager.md). This also brings one person on several devices, and removing someone from a group.
-4. **Sharing by bar.** A map of where each bar is on each part, found automatically and corrected by hand. Then a cut at bar 42 appears at bar 42 in every part.
-5. **Export a PDF with marks**, for printing or for someone without the app.
-6. **Chords from MusicXML**, and running the chord tools from the app.
-7. **Smaller things:** images as scores, half-page turns, tap-to-jump repeats, transposed chords, dark pages, a metronome.
+2. **Joining the PDF manager.** Login, parts, and concerts as setlists: see [the integration](05-pdf-manager.md). This also brings one person on several devices, and removing someone from a group.
+3. **Sharing by bar.** A map of where each bar is on each part, found automatically and corrected by hand. Then a cut at bar 42 appears at bar 42 in every part.
+4. **Export a PDF with marks**, for printing or for someone without the app.
+5. **Chords from MusicXML**, and running the chord tools from the app.
+6. **Smaller things:** images as scores, half-page turns, tap-to-jump repeats, transposed chords, dark pages, a metronome.
 
 ## Risks
 

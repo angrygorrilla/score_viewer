@@ -1,6 +1,6 @@
 # Hosting
 
-Score Viewer runs on Google Cloud Run, in the same Google project as Band PDF Manager. Scores stay in a Google Drive folder. For one small group it should cost well under $1 a month.
+Score Viewer runs on Google Cloud Run, in the same Google project as Band PDF Manager. Scores are in the app's own storage or a Google Drive folder, [whichever each group chooses](09-drive-and-collections.md). For one small group it should cost well under $1 a month.
 
 **To set it up, follow [Go live](08-go-live.md).** This page explains what that makes, what it costs and how to look after it.
 
@@ -10,7 +10,8 @@ There are two of everything below: **prod** for the group, and **dev** for tryin
 flowchart LR
     Tablets[Tablets, phones<br/>and laptops] <-->|https| Run["Cloud Run<br/>the app and its API"]
     Run <-->|members, shared marks,<br/>group setlists| DB[("Firestore<br/>prod is backed up daily")]
-    Run -->|reads PDFs| Drive[Google Drive folder,<br/>shared with the server]
+    Run <-->|PDFs| Bucket[(Cloud Storage)]
+    Run <-->|or PDFs here| Drive[Google Drive folder,<br/>shared with the server]
     GitHub[GitHub, when a<br/>branch changes] -->|tested new version| Run
 ```
 
@@ -18,9 +19,10 @@ flowchart LR
 | --- | --- | --- |
 | Cloud Run service | `score-viewer` | `score-viewer-dev` |
 | Firestore database | `reader` | `reader-dev` |
+| Cloud Storage bucket | `band-pdf-manager-reader-scores` | `band-pdf-manager-reader-dev-scores` |
 | Share Drive folders with | `reader-api@...` | `reader-api-dev@...` |
 
-**Status:** the container, the Firestore storage and the check before each release are tested on every change, using Google's Firestore emulator. Google Drive has been tested only with a stand-in, and nothing has been deployed to a real Google project yet.
+**Status:** the container, the Firestore storage and the check before each release are tested on every change, using Google's Firestore emulator. Both apps have been deployed. Google Drive and Cloud Storage have been tested only with stand-ins.
 
 ## Look after it
 
@@ -32,6 +34,7 @@ Run these in [Cloud Shell](https://console.cloud.google.com/?cloudshell=true&pro
 | See every group, with its codes | `python3 deploy/deploy.py groups --app prod` |
 | Replace codes that have got out | `python3 deploy/deploy.py new-codes --app prod --group ID` |
 | Move a group to another Drive folder | `python3 deploy/deploy.py folder --app prod --group ID --folder "https://..."` |
+| Bring a group's scores out of Drive | `python3 deploy/deploy.py leave-drive --app prod --group ID` |
 | Go back to the version before | `python3 deploy/deploy.py undo --app prod` |
 | Read the server's log | `gcloud run services logs read score-viewer --region=us-east1 --project band-pdf-manager` |
 
@@ -71,6 +74,7 @@ Prices are Google's published ones, checked in January 2027. The use is an estim
 | --- | --- | --- |
 | [Cloud Run](https://cloud.google.com/run/pricing) | Free up to 2 million requests and 180,000 processor-seconds a month | About 46,000 requests: free |
 | [Firestore](https://cloud.google.com/firestore/pricing) | $0.03 per 100,000 reads and $0.09 per 100,000 writes | A few cents |
+| [Cloud Storage](https://cloud.google.com/storage/docs/pricing) | $0.020 per GB a month | A cent or two per thousand scores |
 | Sending PDFs | 1 GiB a month free in North America, then charged by the GiB | Scores are kept on each tablet, so mostly the first month |
 
 - Cloud Run's free amount is shared with everything else on the same billing account, Band PDF Manager included.
@@ -94,7 +98,7 @@ With any of the others, a key to your Drive folder would have to be stored there
 
 - **Anyone** with the address can load the empty app. Scores, marks and names need a member's secret, which a device gets by joining with a code.
 - **A group** sees only its own folder, marks and setlists.
-- **The server** can read only the Drive folders shared with it, and change none of them. To cut it off, unshare the folder.
+- **The server** can reach only the Drive folders shared with it. Shared as a Viewer, it can't change them. To cut it off, unshare the folder.
 - **You** and anyone else with access to the Google project can read shared marks and groups' codes. Private marks never reach the server.
 
 After ten wrong codes in a minute from one address, the server stops listening to it for a while, so codes can't be guessed by trying them all.

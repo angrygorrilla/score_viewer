@@ -1,93 +1,82 @@
-# Adding scores and collections, through Google Drive
+# Where scores are kept, and sorting them
 
-**Status:** a plan. Nothing here is built except what "Today" says.
+Each group keeps its scores in one of two places. The app works the same with either, and a group can move.
 
-## Today
-
-The group's Drive folder already is the list of scores, so both of these work now, done in Google Drive:
-
-- **Add a score:** put the PDF in the folder. It appears in the app within a minute or two.
-- **Sort scores into collections:** make folders inside it. Each one is a heading in the app. Moving a score between them keeps its marks, because marks follow the file and not its name or place.
-
-What is missing:
-
-| | Now | Wanted |
+| | **The app's own storage** | **A Google Drive folder** |
 | --- | --- | --- |
-| Connecting Drive | Copy a server's address and share a folder with it | Press **Connect Google Drive** |
-| Adding scores | Only in Google Drive, by someone who can edit the folder | From the app, on any device |
-| Collections | Only in Google Drive | Make them, and move scores, in the app |
-| Finding a collection | One long list with headings | Choose one and see only that |
+| Add scores in the app | Yes, on any device | Not yet: put the PDF in the folder |
+| Replace a PDF and keep its marks | Yes | In Drive: **Manage versions**, then **Upload new version** |
+| Move, rename, take out and put back | Yes | Yes, once the folder is shared with the app as an **Editor** |
+| Google sign-in or sharing | None | Share the folder with the app's address |
+| Files also open outside the app | No | Yes |
+| Whose storage it uses | The Google Cloud project's | The folder owner's Drive |
 
-## How connecting will work
-
-```mermaid
-sequenceDiagram
-    actor L as Leader
-    participant A as Score Viewer
-    participant G as Google Drive
-    L->>A: Connect Google Drive
-    A->>G: Google's own sign-in window
-    G-->>A: May use only files this app makes
-    A->>G: Makes a folder, "Score Viewer - Our band"
-    A->>G: Shares that folder with the app's server
-    L->>G: Drags existing scores into it
-    Note over A,G: From then on the app lists, adds and sorts
-```
-
-Two kinds of access are needed, because neither can do the whole job:
-
-| | Can | Can't |
-| --- | --- | --- |
-| **The server's own address**, given a folder | See everything in the folder, whoever put it there. As an Editor, also make folders and move files | Add new files: Google gives such accounts no storage |
-| **The leader's connection** (`drive.file`) | Add files, which count towards the leader's storage | See files that someone put in the folder by hand |
-
-The app makes the folder with the leader's connection, so it is also allowed to share it with the server. That is the step people do by hand today.
-
-- **Only the leader signs in to Google.** Everyone else joins with the group code, as now.
-- **It can't read the rest of the leader's Drive.** `drive.file` covers only what the app makes or is handed. Google doesn't class it as sensitive, so it needs no security assessment.
-- **The sign-in screen exists.** Band PDF Manager's was published on 8 December 2026 with this permission, and both apps are in one Google project. It may show the manager's name.
-- **The connection is kept as the manager keeps its own:** encrypted, with the key in Secret Manager. If Google ends it, adding stops until the leader connects again. Reading and playing carry on.
-- **Folders shared by hand keep working.** To get adding and sorting, the leader connects and drags the scores across. The files are the same ones, so their marks stay.
-
-## Adding scores
-
-**Add scores** in the app takes one or more PDFs from the device, into the collection that is open. They show up for everyone at the next sync.
-
-- To begin with, only the leader can add. A switch lets everyone, because what they add uses the leader's storage.
-- If a score of that name is already there, the app asks: **Replace it**, which keeps its marks, or **Keep both**.
-- "Open a PDF" stays, for a score that is only on this device. It gains **Give to the group**, which takes its marks along.
-- Files go up in pieces of 8 MB, since Cloud Run refuses a request over 32 MB.
+**Use the app's own storage** unless the group already works in Drive and wants to keep doing so.
 
 ## Collections
 
-**A collection is a folder in Drive.** That keeps one truth: sort in either place, and both agree.
+A collection is a folder: `Jigs`, or `Jigs/Session` for one inside another. The bar above the list shows one at a time, and a search looks in all of them. A score is in one collection. To have a tune in several lists, use setlists.
 
-- Choose a collection along the top of the list, or **All scores**. Scores that are in none are under **Unsorted**.
-- The leader makes and renames collections, selects scores, and uses **Move to**.
-- A folder inside a folder is shown as "Jigs / Session".
-- **Remove from the group** moves a score to a folder named `_Removed`, which the app already leaves out. Nothing is deleted, and moving it back restores it with its marks.
+The leader presses **Organize** to select scores, then moves, renames or removes them. Removing deletes nothing: **Removed scores** puts them back with their marks.
 
-A score is in one collection at a time. To have a tune in several lists, use setlists, which already allow that. Tags that are only in the app were the alternative, but they would say nothing in Drive and would have to be kept in step with it.
+**Add scores** is the leader's to begin with. In the members panel, the leader can let everyone add. Only the leader can replace a score. **Give to the group** does the same for a PDF that was only on one device, and takes its marks along to be sorted.
 
-## Order of work
+## Using the app's own storage
 
-1. **Try Google's side for real, on the dev app.** The tests use a pretend Drive, so these need checking first:
-   - The server, as an Editor, can move files the leader owns, and files that others own.
-   - A folder the app makes can be shared with the server using only `drive.file`.
-   - Replacing a file keeps its id.
-2. **Choosing a collection.** Needs no new access, so it helps straight away.
-3. **Sorting in the app.** The folder is shared with the server as an Editor.
-4. **Connecting, then adding.**
-5. **Making a group in the app**, with no Cloud Shell. It comes with the manager's login, which settles who may make one: see [the integration](05-pdf-manager.md).
+These run in [Cloud Shell](https://console.cloud.google.com/?cloudshell=true&project=band-pdf-manager). For the dev app, write `--app dev`.
 
-**Needed from you, at step 4:** in the Google Cloud console, make one OAuth client for the two apps' addresses. Google has no command for that, so the go-live guide will show it. Everything else is added to `deploy.py setup`.
+- **A new group:** leave out `--folder`. Then join with the leader code, and press **Add scores**.
 
-## What could go wrong
+  ```bash
+  python3 deploy/deploy.py group --app prod --name "Our band"
+  ```
 
-| Risk | Answer |
-| --- | --- |
-| A file moves in Drive while someone sorts in the app | The app moves it from where it is now, and reads the folder again afterwards |
-| The leader leaves, or closes their Google account | The files are theirs, and would go with them. Use an account that belongs to the group. The app says so when connecting |
-| The leader's storage is full | The app says so, and nothing half-added is listed |
-| Everyone can add, and someone adds rubbish | Adding is off for members until the leader allows it, and removing can be undone |
-| The server's Editor access is misused | It reaches only folders shared with it, and the app never deletes |
+- **A group that is in Drive now:** this copies its scores in, as the same scores. Marks and setlists stay, and nobody has to download anything again. The files in Drive are left alone.
+
+  ```bash
+  python3 deploy/deploy.py leave-drive --app prod --group ID
+  ```
+
+An app that was set up before this existed needs `python3 deploy/deploy.py setup` once more, to make the bucket. That is safe to repeat.
+
+## Using a Google Drive folder
+
+Share it with the app's address as an **Editor** to sort scores in the app, or as a **Viewer** for reading only. Then check that Google allows it. This moves one score and puts it back:
+
+```bash
+python3 deploy/deploy.py try-drive --app dev --group ID
+```
+
+Google lets some files be moved only by their owner, so a folder with files from several people may allow only some moves.
+
+**Adding to Drive from the app** would need the leader to sign in to Google, because Google gives the app's own address no storage in Drive. The plan is the manager's way: a connection limited to files the app makes (`drive.file`). It hasn't been built, since the app's own storage does the job with no sign-in. It comes with [joining the manager](05-pdf-manager.md), whose connection can be used.
+
+## Why Cloud Storage
+
+Compared in January 2027, for a store that isn't tied to anyone's Drive. Prices are per month.
+
+| | Storage | Sending to devices | For this app |
+| --- | --- | --- | --- |
+| **Google Cloud Storage** | [$0.020 per GB](https://cloud.google.com/storage/docs/pricing) | [$0.12 per GB](https://cloud.google.com/storage/pricing-examples) | **Chosen.** Same project, bill and permissions as the rest. No key to store |
+| Cloudflare R2 | 10 GB free, then [$0.0185 per GB](https://upstash.com/kb/best-cloudflare-r2-alternatives.md) from March 2027 | Free | Best if there are ever many groups downloading a lot. Needs another account, and a key |
+| Backblaze B2 | 10 GB free, then [$0.00695 per GB](https://upstash.com/kb/best-cloudflare-r2-alternatives.md) | Free up to three times what is stored | Cheapest to store in. Another account, and a key |
+| Amazon S3 | [$0.023 per GB](https://upstash.com/kb/best-cloudflare-r2-alternatives.md) | 100 GB free, then $0.09 per GB | Nothing it does better here |
+| Dropbox or OneDrive | | | Someone's personal drive again, with its own sign-in |
+
+A thousand scores of 1 MB each are about 1 GB: 2 cents a month to keep, and about 12 cents for each device that downloads them all, once. At this size the price hardly matters, so the simplest one wins.
+
+**It isn't a trap.** All the code that knows about Cloud Storage is one class of four methods, `Bucket` in [files.py](../server/score_server/files.py). R2, B2 and S3 speak one common language, so one more class would cover all three.
+
+## How it is kept safe
+
+- The bucket can't be made public. PDFs are sent only through the server, to members of the group they belong to.
+- The app never deletes a score, and keeps the older versions. Should something be deleted anyway, Google can bring it back for 30 days.
+- The list of scores is in the database, which is backed up daily for the prod app.
+- A PDF can be up to 200 MB. It goes up in pieces, and is refused if it doesn't arrive whole.
+
+## Not done yet
+
+- Seeing or going back to an older version of a PDF. They are kept, but there is no screen for it.
+- Renaming a whole collection at once. Until then: show it, **Select all**, and move them to the new name.
+- Downloading all of a group's scores as files, to take elsewhere.
+- Marks don't shift to fit a new edition with a different layout. The app says when a PDF has changed.

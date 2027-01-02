@@ -110,4 +110,4 @@ $env:PYTHON = "$PWD\.venv\Scripts\python.exe"; npm --prefix app run e2e
 6. [Tablet checklist](docs/06-tablet-checklist.md): what to try on real devices
 7. [Hosting](docs/07-hosting.md): how it runs on Google Cloud, what it costs, and looking after it
 8. [Go live](docs/08-go-live.md): the steps, from nothing to the group using it
-9. [Adding scores and collections](docs/09-drive-and-collections.md): the plan for connecting Google Drive in the app
+9. [Where scores are kept](docs/09-drive-and-collections.md): the app's own storage or Google Drive, and sorting into collections

@@ -15,6 +15,7 @@ flowchart LR
     end
     Lib --> Folder[A folder of PDFs,<br/>at home]
     Lib --> Drive[A shared Google Drive<br/>folder, when hosted]
+    Lib --> Own[The app's own<br/>storage, when hosted]
     Lib -.-> Manager[Band PDF Manager,<br/>later: scores and concerts]
     API -.->|linked setlists| Manager
 ```
@@ -86,7 +87,7 @@ If that isn't quick enough, the server can push changes instead. The marks and r
 | --- | --- | --- |
 | `api.py` | The group's API, as a Flask blueprint. Checks every mark it is given | No |
 | `who()` | Says which member is asking. Now: a code to join, then a secret kept on the device | Yes, by the manager's Google login |
-| `library.py`, `drive.py` | List and open scores, from a folder on this computer or a shared Google Drive folder | Yes, by the manager's Drive files |
+| `library.py`, `drive.py`, `own.py` | List, open, add and sort scores: in a folder on this computer, a shared Google Drive folder, or [the app's own storage](09-drive-and-collections.md) | Yes, by the manager's Drive files |
 | `store.py`, `firestore_store.py` | Members, marks and setlists, in SQLite at home or Firestore when hosted | No |
 | `rules.py` | What a store accepts. Both use it, and both pass the same tests | No |
 | `main.py`, `hosted.py` | Start it at home, or on [Cloud Run](07-hosting.md) | Yes, by the manager's own server |

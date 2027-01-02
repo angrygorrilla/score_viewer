@@ -63,7 +63,9 @@ Leave this tab open. You need it again in step 5.
 
 ## 3. Share the scores
 
-The end of step 2 printed two addresses. In [Google Drive](https://drive.google.com), share a folder with each, as a **Viewer**. Turn off **Notify people**, since nobody reads mail there.
+**Skip this step if you will add scores in the app**, which then keeps them itself. Use it for scores that are already in a Google Drive folder. [Which to choose](09-drive-and-collections.md).
+
+The end of step 2 printed two addresses. In [Google Drive](https://drive.google.com), share a folder with each, as an **Editor**, or as a **Viewer** if scores won't be sorted in the app. Turn off **Notify people**, since nobody reads mail there.
 
 - [ ] A small folder with a few PDFs to try things on, with `reader-api-dev@band-pdf-manager.iam.gserviceaccount.com`
 - [ ] The group's folder of scores, with `reader-api@band-pdf-manager.iam.gserviceaccount.com`
@@ -87,7 +89,7 @@ python3 deploy/deploy.py status
 
 It should say that dev is **working**, and give its address.
 
-- [ ] Make a group to test with, using the link to the small folder:
+- [ ] Make a group to test with, using the link to the small folder. Leave out `--folder` and its link if the app is to keep the scores:
 
 ```bash
 python3 deploy/deploy.py group --app dev --name "Test group" --folder "https://drive.google.com/drive/folders/..."
@@ -106,13 +108,13 @@ It says how many scores it found, and prints an invite link, a group code and a 
 
 ## 7. Bring in the group
 
-- [ ] Make the real group:
+- [ ] Make the real group, again without `--folder` if the app is to keep the scores:
 
 ```bash
 python3 deploy/deploy.py group --app prod --name "Our band" --folder "https://drive.google.com/drive/folders/..."
 ```
 
-- [ ] Join with the **leader code** yourself. Keep it private: it lets someone remove anyone's shared marks.
+- [ ] Open the app and join with the **leader code** yourself. If the app keeps the scores, press **Add scores**. Keep it private: it lets someone remove anyone's shared marks.
 - [ ] Send everyone else the invite link, the group code, and this:
 
 > Open the link in Chrome on Android, or Safari on an iPad. On an iPad, first use Share, then Add to Home Screen, open the app from there, and type the group code. Before a gig, press Download so that the scores open without a connection.
@@ -161,6 +163,7 @@ Undoing changes the app, not anyone's marks.
 | The deploy job can't sign in to Google | Permissions can take a few minutes to count after `setup`. Wait, then press **Re-run failed jobs** |
 | "The new version doesn't work" | Everyone is still on the old version. The message gives the command that shows the server's log |
 | "Share the folder with ..." | The folder isn't shared with that app's address, or the link is to a different folder (step 3) |
+| The app's store of scores isn't working | Run `python3 deploy/deploy.py setup` again. It makes what a newer version needs |
 | The app says Google Drive can't be read | Scores already on a device still open. Check that the folder is still shared |
 
 [Hosting](07-hosting.md) covers costs, restoring a backup, replacing codes, and who can see what.
