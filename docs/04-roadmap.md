@@ -20,7 +20,7 @@ Every whole-app test runs as a computer, as an Android tablet and as an iPad. Th
 
 ## Next, in order
 
-1. **Going live.** [Set up hosting](07-hosting.md) and try it with the group. This brings https.
+1. **Going live.** [Follow the steps](08-go-live.md) and try it with the group. This brings https.
 2. **Joining the PDF manager.** Login, parts, and concerts as setlists: see [the integration](05-pdf-manager.md). This also brings one person on several devices, and removing someone from a group.
 3. **Sharing by bar.** A map of where each bar is on each part, found automatically and corrected by hand. Then a cut at bar 42 appears at bar 42 in every part.
 4. **Export a PDF with marks**, for printing or for someone without the app.
@@ -40,7 +40,7 @@ Every whole-app test runs as a computer, as an Android tablet and as an iPad. Th
 
 ## Decided
 
-- **Hosting:** Google Cloud Run, in the PDF manager's project but with its own database.
+- **Hosting:** Google Cloud Run, in the PDF manager's project but with its own database. The `main` branch is the group's app, and `dev` is a separate one for trying changes.
 - **Who it's for:** one small group now, with a paid product in mind.
 - **Same PDF or separate parts:** both. The Celtic tunes are one PDF for everyone, and the manager's bands have separate parts.
 - **Who can remove a shared mark:** its author and the leader.

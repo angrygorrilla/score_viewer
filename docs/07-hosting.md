@@ -2,76 +2,60 @@
 
 Score Viewer runs on Google Cloud Run, in the same Google project as Band PDF Manager. Scores stay in a Google Drive folder. For one small group it should cost well under $1 a month.
 
+**To set it up, follow [Go live](08-go-live.md).** This page explains what that makes, what it costs and how to look after it.
+
+There are two of everything below: **prod** for the group, and **dev** for trying changes first. Each has its own address, accounts, database and Drive folder. Neither can open the other's database, or Band PDF Manager's.
+
 ```mermaid
 flowchart LR
-    Tablets[Tablets, phones<br/>and laptops] <-->|https| Run["Cloud Run: scores<br/>the app and its API"]
-    Run <-->|members, shared marks,<br/>group setlists| DB[("Firestore: reader<br/>backed up daily")]
+    Tablets[Tablets, phones<br/>and laptops] <-->|https| Run["Cloud Run<br/>the app and its API"]
+    Run <-->|members, shared marks,<br/>group setlists| DB[("Firestore<br/>prod is backed up daily")]
     Run -->|reads PDFs| Drive[Google Drive folder,<br/>shared with the server]
-    Owner[You] -->|deploy.py| Run
+    GitHub[GitHub, when a<br/>branch changes] -->|tested new version| Run
 ```
 
-**Status:** the container and the Firestore storage are tested on every change, the latter on Google's emulator. Google Drive has been tested only with a stand-in, and nothing has been deployed to a real Google project yet.
+| | prod | dev |
+| --- | --- | --- |
+| Cloud Run service | `score-viewer` | `score-viewer-dev` |
+| Firestore database | `reader` | `reader-dev` |
+| Share Drive folders with | `reader-api@...` | `reader-api-dev@...` |
 
-## Set it up
-
-You need [Python](https://www.python.org/downloads/), [Docker](https://www.docker.com/products/docker-desktop/), and the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) signed in as the project's owner (`gcloud auth login`). The project needs billing turned on, which Band PDF Manager's already has if it is live.
-
-Run these in this repository's folder.
-
-**1. Make what the app needs.** Once only:
-
-```powershell
-python deploy/deploy.py setup
-```
-
-Add `--dry-run` first to see every command without running any. It makes a service account, a database with daily backups, a private key for making groups, and a place for the app's image. It can't open or change Band PDF Manager's database.
-
-**2. Share the scores.** In Google Drive, share the folder of PDFs with the address that step 1 printed, `reader-api@band-pdf-manager.iam.gserviceaccount.com`, as a **Viewer**. Share only the folder the group needs: everyone in the group can open every PDF in it, and in the folders inside it. Folders whose names start with `_` or `.` are left out.
-
-**3. Deploy the app.** Start Docker, then:
-
-```powershell
-python deploy/deploy.py deploy
-```
-
-**4. Make your group:**
-
-```powershell
-python deploy/deploy.py group --name "Our band" --folder "https://drive.google.com/drive/folders/..."
-```
-
-It says how many scores it found, and prints an invite link, a group code and a leader code. Join with the leader code yourself, and send the link to everyone else.
-
-**On an iPad**, open the link in Safari, add it to the Home Screen, then open it from there *before* joining, and type the group code. An app on the Home Screen may not share what Safari has stored, private marks included.
+**Status:** the container, the Firestore storage and the check before each release are tested on every change, using Google's Firestore emulator. Google Drive has been tested only with a stand-in, and nothing has been deployed to a real Google project yet.
 
 ## Look after it
 
+Run these in [Cloud Shell](https://console.cloud.google.com/?cloudshell=true&project=band-pdf-manager), in the `score_viewer` folder. `git pull` first brings the script up to date. For the dev app, write `--app dev`.
+
 | To | Run |
 | --- | --- |
-| See every group, with its codes | `python deploy/deploy.py groups` |
-| Replace codes that have got out | `python deploy/deploy.py new-codes --group ID` |
-| Move a group to another Drive folder | `python deploy/deploy.py folder --group ID --folder "https://..."` |
-| Put out a new version | `python deploy/deploy.py deploy` |
-| Read the server's log | `gcloud run services logs read scores --region=us-east1 --project band-pdf-manager` |
+| See whether both apps work, and where they are | `python3 deploy/deploy.py status` |
+| See every group, with its codes | `python3 deploy/deploy.py groups --app prod` |
+| Replace codes that have got out | `python3 deploy/deploy.py new-codes --app prod --group ID` |
+| Move a group to another Drive folder | `python3 deploy/deploy.py folder --app prod --group ID --folder "https://..."` |
+| Go back to the version before | `python3 deploy/deploy.py undo --app prod` |
+| Read the server's log | `gcloud run services logs read score-viewer --region=us-east1 --project band-pdf-manager` |
 
 New codes stop new people joining. They don't put out anyone who has already joined.
 
 New and changed PDFs appear within a minute or two. If Google Drive can't be read, the app says so and every tablet keeps the scores it has.
 
-**Let GitHub deploy.** After the first deploy, `python deploy/deploy.py setup-ci` prints two settings to add on GitHub. From then on, whatever is merged into `main` goes live once its tests pass. No key is stored on GitHub, and only this repository's `main` branch is trusted.
+### How a release works
+
+GitHub builds the new version and starts it beside the old one, at an address of its own. It checks that the app is there, the server answers and the database can be read. Only then is everyone moved over. No key is stored on GitHub: Google recognises this repository's two branches, and `dev` can't touch the prod app.
+
+To stop deploying for a while, change the repository variable `DEPLOY` to `off`.
 
 ### Restore a backup
 
-Backups are daily and kept for 14 days. Google restores one into a new database, so the app is then pointed at that:
+Google restores a backup into a new database, so the app is then pointed at that:
 
-```powershell
+```bash
 gcloud firestore backups list --project band-pdf-manager
 gcloud firestore databases restore --source-backup=BACKUP_NAME --destination-database=reader-2 --project band-pdf-manager
-python deploy/deploy.py setup --database reader-2
-python deploy/deploy.py deploy --database reader-2
+python3 deploy/deploy.py setup --app prod --database reader-2
 ```
 
-Then change `DATABASE` in `deploy/deploy.py` to match, or the next deploy goes back to the old one. Try this once before anyone relies on it.
+Then, in `deploy/deploy.py`, change `"prod": "reader"` under `DATABASES` to `"prod": "reader-2"`, and release that as usual. Try this once before anyone relies on it.
 
 Private marks are only on each player's device, so no backup holds them.
 
@@ -90,7 +74,8 @@ Prices are Google's published ones, checked in January 2027. The use is an estim
 | Sending PDFs | 1 GiB a month free in North America, then charged by the GiB | Scores are kept on each tablet, so mostly the first month |
 
 - Cloud Run's free amount is shared with everything else on the same billing account, Band PDF Manager included.
-- At most two copies of the server run at once, which limits what a mistake or an attack could cost. For a warning as well, set a budget alert under **Billing** in the Google Cloud console.
+- At most two copies of each app's server run at once, which limits what a mistake or an attack could cost. `python3 deploy/deploy.py budget --amount 5` has Google email you as well.
+- The dev app costs almost nothing, because nothing runs while nobody is using it. The last ten or so stored versions of each app may add a few cents.
 - When nobody is using it, nothing runs. The first person in waits a few seconds for it to start. To avoid that, set `--min-instances=1` in `deploy.py`, which is charged around the clock.
 
 ## Why Cloud Run

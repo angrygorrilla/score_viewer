@@ -16,7 +16,7 @@ A sheet music reader for tablets, phones and laptops, where a group shares the m
 
 There are two ways:
 
-- **[On Google Cloud Run](docs/07-hosting.md)**, with the scores in a Google Drive folder. Best for real use: it works from anywhere, and tablets can open the app with no connection.
+- **[On Google Cloud Run](docs/08-go-live.md)**, with the scores in a Google Drive folder. Best for real use: it works from anywhere, and tablets can open the app with no connection.
 - **On a computer at home**, as below. Good for trying it out.
 
 One computer holds the scores and everyone else connects to it. That computer needs [Python 3.11 or newer](https://www.python.org/downloads/) and [Node.js 22](https://nodejs.org/).
@@ -73,6 +73,8 @@ In the score list, press **Add chord files** and choose the `.json` files from t
 
 ## Work on it
 
+Put changes on the `dev` branch, which deploys to the dev app. Merging `dev` into `main` releases them to the group: see [Go live](docs/08-go-live.md#every-change-after-this).
+
 | Folder | What is in it |
 | --- | --- |
 | `app/src/core` | The rules: marks, merging, page turns, pedals, chords. No screens |
@@ -106,4 +108,5 @@ $env:PYTHON = "$PWD\.venv\Scripts\python.exe"; npm --prefix app run e2e
 4. [Roadmap](docs/04-roadmap.md): what is done, what is next, risks and open questions
 5. [Joining Band PDF Manager](docs/05-pdf-manager.md): the integration, and the path to a paid product
 6. [Tablet checklist](docs/06-tablet-checklist.md): what to try on real devices
-7. [Hosting](docs/07-hosting.md): putting it on Google Cloud Run, what it costs, and looking after it
+7. [Hosting](docs/07-hosting.md): how it runs on Google Cloud, what it costs, and looking after it
+8. [Go live](docs/08-go-live.md): the steps, from nothing to the group using it
