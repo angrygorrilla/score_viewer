@@ -40,7 +40,7 @@ function offline(): Plugin {
         this.emitFile({
           type: "asset", fileName: "service-worker.js",
           source: readFileSync("src/service-worker.js", "utf8")
-            .replace("__VERSION__", hash.digest("hex").slice(0, 12)).replace("__FILES__", JSON.stringify([".", "icon.svg", "manifest.webmanifest", ...files.filter((f) => f !== "index.html")])),
+            .replace("__VERSION__", hash.digest("hex").slice(0, 12)).replace("__FILES__", JSON.stringify([".", "icon.svg", "icon-192.png", "icon-512.png", "manifest.webmanifest", ...files.filter((f) => f !== "index.html")])),
         });
       },
     },

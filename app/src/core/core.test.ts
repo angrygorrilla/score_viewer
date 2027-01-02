@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { bounds, edit, erase, hits, isGone, joins, moved, newMark, receive, rubbed, setVisibility, toSend, type Content, type LocalMark, type Mark, type Visibility } from "./marks";
 import { pagesAcross, spread, turn, type PageSettings } from "./pages";
 import { turnFor } from "./keys";
+import { heading, moveItem, newSet, pageRange, song, songs } from "./setlists";
 import { nameKey, parseChord, readChordFile, toolChordContent } from "./chords";
 
 const line = (x = 0.1, y = 0.1): Content => ({ type: "stroke", strokes: [[[x, y, 0.5], [x + 0.1, y, 0.5]]], size: 0.004, color: "#000" });
@@ -156,5 +157,21 @@ describe("chords", () => {
   it("matches a chord file to its score by name", () => {
     expect(nameKey("For score viewer/Cook_s Jig.json")).toBe(nameKey("Jigs/Cook's Jig.pdf"));
     expect(nameKey("The Cobbler - chords.json")).toBe(nameKey("The Cobbler.pdf"));
+  });
+});
+
+describe("setlists", () => {
+  it("plays only what is there", () => {
+    const set = newSet("Gig", "mine", "me", [heading("First half"), song("a"), song("gone"), song("b"), song("a")]);
+    expect(songs(set, (s) => s !== "gone").map((i) => i.score)).toEqual(["a", "b", "a"]);
+  });
+  it("moves a song up or down", () => {
+    expect(moveItem([1, 2, 3, 4], 0, 2)).toEqual([2, 3, 1, 4]);
+    expect(moveItem([1, 2, 3, 4], 3, -5)).toEqual([4, 1, 2, 3]);
+  });
+  it("makes sense of any page range", () => {
+    const r = (from: number | null, to: number | null, count = 10) => pageRange({ from, to }, count);
+    expect([r(null, null), r(3, 5), r(5, 3), r(3, null), r(null, 2), r(40, 50), r(9, 50)]).toEqual([[0, 9], [2, 4], [2, 4], [2, 9], [0, 1], [9, 9], [8, 9]]);
+    expect(pageRange(null, 1)).toEqual([0, 0]);
   });
 });

@@ -10,7 +10,7 @@ import threading
 import time
 from contextlib import contextmanager
 
-LEADER, MEMBER = "leader", "member"
+from .rules import LEADER, MEMBER, new_group, take_mark, take_setlist
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS groups (
@@ -19,7 +19,9 @@ CREATE TABLE IF NOT EXISTS groups (
     plan        TEXT NOT NULL DEFAULT 'free', -- nothing depends on this yet; it is here for paid groups
     join_code   TEXT NOT NULL UNIQUE,
     leader_code TEXT NOT NULL UNIQUE,
-    seq         INTEGER NOT NULL DEFAULT 0    -- goes up by one with every mark stored
+    folder      TEXT,                         -- its Google Drive folder, if its scores come from one (drive.py)
+    seq         INTEGER NOT NULL DEFAULT 0,   -- goes up by one with every mark stored
+    version     INTEGER NOT NULL DEFAULT 0    -- goes up with every change to its members or setlists
 );
 CREATE TABLE IF NOT EXISTS members (
     id         TEXT PRIMARY KEY,
@@ -52,16 +54,40 @@ CREATE TABLE IF NOT EXISTS marks (
     PRIMARY KEY (group_id, id)
 );
 CREATE INDEX IF NOT EXISTS marks_by_seq ON marks (group_id, seq);
+CREATE TABLE IF NOT EXISTS setlists (
+    group_id TEXT NOT NULL REFERENCES groups (id),
+    id       TEXT NOT NULL,
+    name     TEXT NOT NULL,
+    author   TEXT NOT NULL,
+    rev      INTEGER NOT NULL,                -- goes up by one with every change
+    items    TEXT NOT NULL,                   -- JSON, in playing order
+    PRIMARY KEY (group_id, id)
+);
 """
 
 
-def _hash(token):
+def hash_token(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-#easy to read out and type: no letters that look like digits
-def _code(length):
-    return "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(length))
+def compact(value):
+    return json.dumps(value, separators=(",", ":"))
+
+
+PAGE = 1000  # marks
+PAGE_BYTES = 8_000_000  # Cloud Run sends at most 32 MB in one answer
+
+
+def page(rows, since, limit):
+    """Stored marks as one answer: (marks, the last one's number, whether there are more)."""
+    marks, size = [], 0
+    for r in rows:
+        if marks and size + len(r["mark"]) > PAGE_BYTES:
+            return marks, since, True
+        size += len(r["mark"])
+        marks.append({**json.loads(r["mark"]), **({"removed": True} if r["removed"] else {})})
+        since = r["seq"]
+    return marks, since, len(rows) == limit
 
 
 class Store:
@@ -71,6 +97,10 @@ class Store:
         self._lock = threading.RLock()
         self._db.execute("PRAGMA journal_mode = WAL")
         self._db.executescript(SCHEMA)
+        have = {c["name"] for c in self._db.execute("PRAGMA table_info(groups)")}
+        for column, kind in (("folder", "TEXT"), ("version", "INTEGER NOT NULL DEFAULT 0")):  # made before these were
+            if column not in have:
+                self._db.execute(f"ALTER TABLE groups ADD COLUMN {column} {kind}")
 
     def close(self):
         self._db.close()
@@ -95,18 +125,31 @@ class Store:
 
     # ---- groups and members ----
 
-    def create_group(self, name):
-        group = {"id": secrets.token_hex(8), "name": name, "join_code": _code(8), "leader_code": _code(12)}
+    def create_group(self, name, folder=None):
+        group = new_group(name, folder)
         with self._change() as db:
-            db.execute("INSERT INTO groups (id, name, join_code, leader_code) VALUES (:id, :name, :join_code, :leader_code)",
-                       group)
+            db.execute("INSERT INTO groups (id, name, plan, folder, join_code, leader_code) "
+                       "VALUES (:id, :name, :plan, :folder, :join_code, :leader_code)", group)
         return self.get_group(group["id"])
 
     def get_group(self, group_id):
         return self._row("SELECT * FROM groups WHERE id = ?", group_id)
 
-    def first_group(self):
-        return self._row("SELECT * FROM groups ORDER BY rowid LIMIT 1")
+    def groups(self):
+        return self._rows("SELECT * FROM groups ORDER BY rowid")
+
+    def update_group(self, group_id, **changes):
+        """Any of name and folder, and new codes: both of them, or neither."""
+        with self._change() as db:
+            for column in ("name", "folder", "join_code", "leader_code"):
+                if column in changes:
+                    db.execute(f"UPDATE groups SET {column} = ? WHERE id = ?", (changes[column], group_id))
+            self._changed(db, group_id)
+        return self.get_group(group_id)
+
+    @staticmethod
+    def _changed(db, group_id):
+        db.execute("UPDATE groups SET version = version + 1 WHERE id = ?", (group_id,))
 
     #returns (member, token), or None if no group has this code
     def join(self, code, name):
@@ -119,11 +162,12 @@ class Store:
                   "role": LEADER if code == group["leader_code"] else MEMBER}
         with self._change() as db:
             db.execute("INSERT INTO members VALUES (:id, :group_id, :name, :role, :token_hash, :joined_at)",
-                       {**member, "token_hash": _hash(token), "joined_at": time.time()})
+                       {**member, "token_hash": hash_token(token), "joined_at": time.time()})
+            self._changed(db, group["id"])
         return member, token
 
     def member_with_token(self, token):
-        return self._row("SELECT id, group_id, name, role FROM members WHERE token_hash = ?", _hash(token))
+        return self._row("SELECT id, group_id, name, role FROM members WHERE token_hash = ?", hash_token(token))
 
     def members(self, group_id):
         return self._rows("SELECT id, name, role FROM members WHERE group_id = ? ORDER BY joined_at", group_id)
@@ -141,38 +185,59 @@ class Store:
 
     # ---- marks ----
 
-    def marks_since(self, group_id, seq, limit=2000):
+    #(marks, the last one's number, whether there are more)
+    def marks_since(self, group_id, seq, limit=PAGE):
         rows = self._rows("SELECT seq, removed, mark FROM marks WHERE group_id = ? AND seq > ? ORDER BY seq LIMIT ?",
                           group_id, seq, limit)
-        marks = [{**json.loads(r["mark"]), **({"removed": True} if r["removed"] else {})} for r in rows]
-        return marks, rows[-1]["seq"] if rows else seq, len(rows) == limit
+        return page(rows, seq, limit)
 
-    def put_mark(self, member, mark):
-        """Store one shared mark. Returns None if the group now has it, or a reason why not.
+    def put_marks(self, member, marks):
+        """Store shared marks that a member sent, by the rules in take_mark. Returns {id: reason} for any refused."""
+        group_id, refused = member["group_id"], {}
+        with self._change() as db:
+            seq = db.execute("SELECT seq FROM groups WHERE id = ?", (group_id,)).fetchone()["seq"]
+            for mark in marks:
+                old = db.execute("SELECT author, rev, device, removed, score FROM marks WHERE group_id = ? AND id = ?",
+                                 (group_id, mark["id"])).fetchone()
+                stored, reason = take_mark(member, old, mark)
+                if reason:
+                    refused[mark["id"]] = reason
+                if stored:
+                    seq += 1
+                    kept = stored["mark"]
+                    db.execute("INSERT OR REPLACE INTO marks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                               (group_id, kept["id"], kept["score"], kept["author"], kept["rev"], kept["device"],
+                                int(stored["removed"]), seq, compact(kept)))
+            db.execute("UPDATE groups SET seq = ? WHERE id = ?", (seq, group_id))
+        return refused
 
-        The author's newest version wins. The leader may also take down anyone's mark, and that is final.
-        """
+    # ---- setlists ----
+
+    def setlists(self, group_id):
+        return [{**r, "items": json.loads(r["items"])}
+                for r in self._rows("SELECT id, name, author, rev, items FROM setlists WHERE group_id = ? ORDER BY rowid", group_id)]
+
+    def put_setlist(self, member, setlist_id, base, name, items):
+        """Store a setlist by the rules in take_setlist. Returns (it as it is now, whether this change is in it)."""
         group_id = member["group_id"]
         with self._change() as db:
-            old = db.execute("SELECT author, rev, device, removed, score FROM marks WHERE group_id = ? AND id = ?",
-                             (group_id, mark["id"])).fetchone()
-            if old and old["removed"]:
-                return "removed"
-            mine = member["id"] == (old["author"] if old else mark["author"])
-            taking_down = bool(old) and not mine and member["role"] == LEADER and mark["deleted"]
-            if not mine and not taking_down:
-                return "not_yours"
-            if old and not taking_down and (mark["rev"], mark["device"]) <= (old["rev"], old["device"]):
-                return None
-            # what belongs to the mark's history is not for a later version to change
-            author = old["author"] if old else member["id"]
-            score = old["score"] if old else mark["score"]
-            kept = {**mark, "author": author, "score": score}
-            if mark["deleted"]:
-                kept["content"] = None
-            db.execute("UPDATE groups SET seq = seq + 1 WHERE id = ?", (group_id,))
-            seq = db.execute("SELECT seq FROM groups WHERE id = ?", (group_id,)).fetchone()["seq"]
-            db.execute("INSERT OR REPLACE INTO marks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                       (group_id, mark["id"], score, author, mark["rev"], mark["device"], int(taking_down), seq,
-                        json.dumps(kept, separators=(",", ":"))))
-        return None
+            now = db.execute("SELECT name, author, rev, items FROM setlists WHERE group_id = ? AND id = ?",
+                             (group_id, setlist_id)).fetchone()
+            verdict = take_setlist({**dict(now), "items": json.loads(now["items"])} if now else None, base, name, items)
+            if verdict == "store":
+                db.execute("INSERT INTO setlists VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (group_id, id) "
+                           "DO UPDATE SET name = excluded.name, rev = excluded.rev, items = excluded.items",
+                           (group_id, setlist_id, name, now["author"] if now else member["id"], base + 1, compact(items)))
+                self._changed(db, group_id)
+        return next((s for s in self.setlists(group_id) if s["id"] == setlist_id), None), verdict != "refuse"
+
+    #only its author or the leader. Returns False if it is someone else's; one that is gone already is fine
+    def delete_setlist(self, member, setlist_id):
+        with self._change() as db:
+            now = db.execute("SELECT author FROM setlists WHERE group_id = ? AND id = ?",
+                             (member["group_id"], setlist_id)).fetchone()
+            if now and now["author"] != member["id"] and member["role"] != LEADER:
+                return False
+            db.execute("DELETE FROM setlists WHERE group_id = ? AND id = ?", (member["group_id"], setlist_id))
+            self._changed(db, member["group_id"])
+        return True

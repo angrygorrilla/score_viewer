@@ -13,20 +13,29 @@ This is based on the manager's code at commit `be1357d` (30 December 2026). Noth
 | Member | Someone whose email is in one of the librarian's sections |
 | Score | A part in a concert, copied to the section's folder in Drive |
 | Folder in the score list | The concert |
-| Setlist, once built | The concert's scores, in order |
+| Linked setlist | The concert's scores, in order |
 | Group code | Not needed: people log in with Google |
 
 ## What to build
 
-The group API is a Flask blueprint for this reason. It is tested with the manager's own version of Flask, and needs three things from the manager:
+The group API is a Flask blueprint for this reason. It is tested with the manager's own version of Flask, and is given four things. One is built, and the manager supplies the rest:
 
 ```python
-app.register_blueprint(group_blueprint(store, library, who), url_prefix="/reader")
+app.register_blueprint(group_blueprint(store, library, who, linked), url_prefix="/reader")
 ```
 
 1. **`who()`**: uses the manager's login check, then finds the sections with that email address. Players aren't on the manager's invited list today, so it needs a **player** role that can only use the reader.
 2. **`library`**: lists the concert files the member's section or chair was given, and opens one with the librarian's Drive connection (`drive_client.download`). Use the Drive id of the original, not of the concert's copy: an update can replace the copy, and the marks should stay.
-3. **`store`**: the `marks_since` and `put_mark` calls in Firestore. `put_mark` needs a transaction, and a batch of marks should share one, because Firestore slows down when one document (the group's counter) changes many times a second.
+3. **`store`**: built. `FirestoreStore` keeps everything in a database of its own, `reader`, in the manager's Google project.
+4. **`linked(member)`**: turns each concert into a setlist, from its `name` and the order of its `score_ids`. This side is built and tested with a stand-in. For each score it gives the id of that member's own part, or a note if they have none:
+
+```python
+[{"id": "c1", "name": "Christmas 2026", "source": "Band PDF Manager", "items": [
+    {"id": "job1", "score": "<id of this member's part>", "note": ""},
+    {"id": "job2", "score": None, "note": "Sleigh Ride: no part for you"}]}]
+```
+
+One thing to settle first: someone in a section without a chair of their own is given every part for that section, such as Trumpet 1, 2 and 3. They would need to choose which one the setlist opens.
 
 In the app, the join screen gives way to the manager's Google login. The server already says which to show, at `/api/hello`.
 
@@ -36,7 +45,7 @@ In the app, the join screen gives way to the manager's Google login. The server 
 
 1. Player role and login
 2. Drive library, for one real concert
-3. Firestore store, tested with the same tests as SQLite, as the manager does for its own
+3. Concerts as linked setlists
 4. An **Open in reader** link beside each concert
 
 ## Different parts
@@ -56,7 +65,7 @@ Before charging anyone:
 | Needed | Why |
 | --- | --- |
 | Google login for everyone | Codes are fine between friends, but not for strangers' accounts |
-| Hosting with https, and backups with a tested restore | People will rely on it on stage |
+| A tested restore from backup | People will rely on it on stage. [Hosting](07-hosting.md) makes the backups, but nobody has restored one yet |
 | Delete and export a member's or a group's data | Privacy laws commonly require it. Check the ones where your customers are |
 | Terms on uploaded music | Groups must hold the rights to share the copies they upload |
 | Billing, and what each plan includes | A likely line: groups up to a size free, larger ones paid |

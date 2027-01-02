@@ -14,12 +14,22 @@ import { PageView } from "./PageView";
 import { People } from "./People";
 import { SelectionBar } from "./SelectionBar";
 import { SettingsPanel } from "./Settings";
-import { HAND, ToolStrip, type Hand } from "./Tools";
+import { ToolStrip, type Hand } from "./Tools";
 
 const GAP = 6; // between two pages
 const MAX_ZOOM = 5;
 const PALM_MS = 600; // after the pen leaves the page, how long touches are taken for a resting hand
 const REST = { z: 1, x: 0, y: 0 };
+
+// What carries over from one song to the next
+// and the page it was left at, to come back to after sorting marks
+export interface Memory { hand: Hand; performing: boolean; chrome: boolean; left: { song: string; page: number } | null }
+// The setlist being played, if there is one
+export interface Playing {
+  name: string; at: number; songs: { id: string; title: string; note: string }[]; note: string; next: string | null;
+  coming: { pdf: Pdf; range: [number, number] } | null; // the next song, once it has been opened
+  goTo: (song: number, where: "start" | "end") => void;
+}
 
 interface Spot { page: number; x: number; y: number }
 type Gesture =
@@ -30,19 +40,21 @@ type Gesture =
   | { kind: "browse"; id: number; x: number; y: number; at: number; zoom: typeof REST }
   | { kind: "pinch"; zoom: typeof REST; far: number; mid: [number, number] };
 
-export function Reader({ session, score, pdf, initial, onClose, onSort }: {
-  session: Session; score: Score; pdf: Pdf; initial: LocalMark[]; onClose: (toSort: number) => void; onSort: () => void;
+export function Reader({ session, score, pdf, initial, memory, song, range: [low, high], arriving, set, onClose, onSort }: {
+  session: Session; score: Score; pdf: Pdf; initial: LocalMark[]; memory: Memory; song: string; onClose: () => void; onSort: () => void;
+  range: [number, number]; arriving: "start" | "end"; set: Playing | null;
 }) {
   const { settings } = session;
   const [, redraw] = useState(0);
   const again = useCallback(() => redraw((n) => n + 1), []);
   const book = useMemo(() => new MarkBook(initial, session.device, (m) => { void session.save(m); }), [initial, session]);
-  const [first, setFirst] = useState(0);
-  const [hand, setHand] = useState<Hand>(HAND);
+  const [first, setFirst] = useState(() => (memory.left?.song === song ? Math.min(high, Math.max(low, memory.left.page)) : arriving === "end" ? high : low));
+  const [hand, setHand] = useState<Hand>(memory.hand);
   const [choices, setChoices] = useState(false); // the colours and sizes for the tool in hand
-  const [chrome, setChrome] = useState(true);
-  const [performing, setPerforming] = useState(false);
-  const [panel, setPanel] = useState<"people" | "settings" | null>(null);
+  const [chrome, setChrome] = useState(memory.chrome);
+  const [performing, setPerforming] = useState(memory.performing);
+  useEffect(() => { Object.assign(memory, { hand, performing, chrome, left: { song, page: first } }); }, [memory, hand, performing, chrome, song, first]);
+  const [panel, setPanel] = useState<"people" | "settings" | "songs" | null>(null);
   const [zoom, setZoom] = useState(REST);
   const [sharpness, setSharpness] = useState(1);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
@@ -62,22 +74,23 @@ export function Reader({ session, score, pdf, initial, onClose, onSort }: {
   }, []);
 
   // ---- pages ----
-  const across = pagesAcross(settings.layout, size.w, size.h, pdf.count);
-  const pages = spread(first, pdf.count, across, settings);
+  // a setlist may want only some of the pages, and the rules in pages.ts count from the first one shown
+  const count = high - low + 1;
+  const across = pagesAcross(settings.layout, size.w, size.h, count);
+  const spreadAt = (p: number) => spread(p - low, count, across, settings).map((q) => (q === null ? null : q + low));
+  const turned = (way: 1 | -1) => { const to = turn(first - low, way, count, across, settings); return to === null ? null : to + low; };
+  const pages = spreadAt(first);
   const [trims, setTrims] = useState<Record<number, Box>>({});
-  const near = [...pages, turn(first, 1, pdf.count, across, settings), turn(first, -1, pdf.count, across, settings)]
-    .flatMap((p) => (p === null ? [] : spread(p, pdf.count, across, settings))).filter((p): p is number => p !== null);
+  const near = [...pages, turned(1), turned(-1)].flatMap((p) => (p === null ? [] : spreadAt(p))).filter((p): p is number => p !== null);
   const nearKey = [...new Set(near)].join();
   useEffect(() => {
     if (!settings.trim) return;
     for (const p of nearKey.split(",").map(Number)) void pdf.inkBox(p).then((b) => setTrims((t) => (t[p] ? t : { ...t, [p]: b })), () => {});
   }, [pdf, nearKey, settings.trim]);
   const viewOf = (p: number): Box => (settings.trim && trims[p]) || { x: 0, y: 0, w: 1, h: pdf.pages[p].ratio };
-  const fit = (group: (number | null)[]) => Math.max(1, Math.min(...group.filter((p): p is number => p !== null).flatMap((p) => {
-    const v = viewOf(p);
-    return [(size.w - GAP * (across - 1)) / across / v.w, size.h / v.h];
-  })));
-  const scale = fit(pages);
+  const fit = (views: Box[], n: 1 | 2) => Math.max(1, Math.min(...views.flatMap((v) => [(size.w - GAP * (n - 1)) / n / v.w, size.h / v.h])));
+  const fitPages = (group: (number | null)[]) => fit(group.filter((p): p is number => p !== null).map(viewOf), across);
+  const scale = fitPages(pages);
   const ready = size.w > 0 && (!settings.trim || pages.every((p) => p === null || trims[p]));
 
   // have the pages either side drawn before they are wanted
@@ -85,20 +98,31 @@ export function Reader({ session, score, pdf, initial, onClose, onSort }: {
     if (!ready) return;
     const t = setTimeout(() => {
       for (const way of [1, -1] as const) {
-        const to = turn(first, way, pdf.count, across, settings);
+        const to = turned(way);
         if (to === null) continue;
-        const next = spread(to, pdf.count, across, settings);
-        for (const p of next) if (p !== null) void pdf.picture(p, fit(next) * Math.min(devicePixelRatio || 1, 3)).catch(() => {});
+        const next = spreadAt(to);
+        for (const p of next) if (p !== null) void pdf.picture(p, fitPages(next) * Math.min(devicePixelRatio || 1, 3)).catch(() => {});
       }
     }, 60);
     return () => clearTimeout(t);
   });
 
-  const go = useCallback((way: 1 | -1) => {
-    const to = turn(first, way, pdf.count, across, settings);
-    if (to === null) return;
+  // on the last page, the next song's first pages are drawn too, at the size they will have
+  const ending = turned(1) === null, coming = ending ? set?.coming : null;
+  useEffect(() => {
+    if (!coming || !size.w) return;
+    const [a, b] = coming.range, n = pagesAcross(settings.layout, size.w, size.h, b - a + 1);
+    const shown = spread(0, b - a + 1, n, settings).filter((p): p is number => p !== null).map((p) => p + a);
+    void Promise.all(shown.map((p) => settings.trim ? coming.pdf.inkBox(p) : { x: 0, y: 0, w: 1, h: coming.pdf.pages[p].ratio }))
+      .then((views) => { for (const p of shown) void coming.pdf.picture(p, fit(views, n) * Math.min(devicePixelRatio || 1, 3)).catch(() => {}); }, () => {});
+    // eslint-disable-next-line
+  }, [coming?.pdf, ending, size, settings]);
+
+  const go = (way: 1 | -1) => {
+    const to = turned(way);
+    if (to === null) { set?.goTo(set.at + way, way === 1 ? "start" : "end"); return; }
     setFirst(to); setZoom(REST); setSharpness(1); setChosen(new Set()); setWriting(null);
-  }, [first, pdf, across, settings]);
+  };
 
   // ---- marks ----
   const canShare = session.canShare(score);
@@ -390,9 +414,10 @@ export function Reader({ session, score, pdf, initial, onClose, onSort }: {
     <div className={`reader ${chrome ? "" : "bare"} ${hand.tool ? "marking" : ""}`}>
       {chrome && (
         <header className="bar">
-          <button type="button" aria-label="Back to scores" title="Back to scores" onClick={() => onClose(canShare ? toSort : 0)}><Icon name="back" /></button>
+          <button type="button" aria-label={set ? "Back to the setlist" : "Back to scores"} title={set ? "Back to the setlist" : "Back to scores"} onClick={onClose}><Icon name="back" /></button>
           <h1>{score.title}</h1>
           <span className="where">{shown.join("–")} of {pdf.count}</span>
+          {set && <button type="button" className="labelled songs-button" aria-expanded={panel === "songs"} title={set.name} onClick={() => setPanel(panel === "songs" ? null : "songs")}><Icon name="list" />Song {set.at + 1} of {set.songs.length}</button>}
           {toSort > 0 && canShare && <button type="button" className="labelled" onClick={onSort}><Icon name="sort" />Sort {toSort} {toSort === 1 ? "mark" : "marks"}</button>}
           <button type="button" aria-label="Whose marks to show" title="Whose marks to show" aria-expanded={panel === "people"} onClick={() => setPanel(panel === "people" ? null : "people")}><Icon name="people" /></button>
           <button type="button" aria-label="Settings" title="Settings" aria-expanded={panel === "settings"} onClick={() => setPanel(panel === "settings" ? null : "settings")}><Icon name="settings" /></button>
@@ -404,7 +429,7 @@ export function Reader({ session, score, pdf, initial, onClose, onSort }: {
           undo={book.canUndo ? () => { book.undo(); setChosen(new Set()); again(); } : null} redo={book.canRedo ? () => { book.redo(); again(); } : null}
           fingerDraws={settings.fingerDraws} setFingerDraws={(fingerDraws) => session.set({ fingerDraws })}
           newMarks={settings.newMarks} setNewMarks={(newMarks) => session.set({ newMarks })} canShare={canShare} />}
-        <div ref={stage} className="stage" role="region" aria-label="Score" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onContextMenu={(e) => e.preventDefault()}>
+        <div className="music"><div ref={stage} className="stage" role="region" aria-label="Score" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onContextMenu={(e) => e.preventDefault()}>
           <div className="spread" style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.z})`, gap: GAP }}>
             {ready && pages.map((p, i) => p === null ? (across === 2 && <div key={`empty${i}`} className="empty" style={{ width: viewOf(pages.find((q) => q !== null)!).w * scale } as CSSProperties} />) : (
               <PageView key={p} pdf={pdf} page={p} scale={scale} sharpness={sharpness} view={viewOf(p)} marks={looks.filter((m) => m.page === p)}>
@@ -414,8 +439,11 @@ export function Reader({ session, score, pdf, initial, onClose, onSort }: {
             ))}
           </div>
         </div>
+          {/* under the music, never over it, and always there in a setlist so the page doesn't change size */}
+          {set && <p className="set-strip"><span>{set.note}</span><span>{ending ? (set.next ? `Next: ${set.next}` : "Last song") : ""}</span></p>}
+        </div>
         {writing && (
-          <div className="float panel" style={{ left: `clamp(8px, ${writing.left - 150}px, calc(100% - 348px))`, top: writing.top > size.h / 2 ? undefined : writing.top + 24, bottom: writing.top > size.h / 2 ? size.h - writing.top + 24 : undefined }}>
+          <div className="float panel" style={{ left: `clamp(8px, ${writing.left - 150}px, calc(100% - 348px))`, top: writing.top > size.h / 2 ? undefined : writing.top + 24, bottom: writing.top > size.h / 2 ? size.h - writing.top + (set ? 56 : 24) : undefined }}>
             {writing.kind === "chord" ? <ChordEditor key={writing.id ?? `${writing.x}`} value={writing.value} onDone={written} onCancel={() => setWriting(null)} />
               : <TextEditor key={writing.id ?? `${writing.x}`} value={writing.value} onDone={written} onCancel={() => setWriting(null)} />}
           </div>
@@ -427,9 +455,12 @@ export function Reader({ session, score, pdf, initial, onClose, onSort }: {
             onCopy={() => { commit(picked.filter((m) => !mine(m)).map((m) => newMark({ score: m.score, page: m.page, edition: m.edition, author: session.me, device: session.device, visibility: "private", content: moved(m.content!, 0.01, 0.01) }))); setChosen(new Set()); }}
             onTakeDown={() => { commit(picked.map((m) => erase(m, session.device)), false); setChosen(new Set()); }} />
         )}
-        {panel && <aside className="side panel" aria-label={panel === "people" ? "Whose marks to show" : "Settings"}>
+        {panel && <aside className="side panel" aria-label={panel === "people" ? "Whose marks to show" : panel === "songs" ? "Songs" : "Settings"}>
           <button type="button" className="shut" aria-label="Close" onClick={() => setPanel(null)}><Icon name="close" /></button>
-          {panel === "people" ? <People session={session} marks={book.shown} /> : <SettingsPanel session={session} />}
+          {panel === "people" ? <People session={session} marks={book.shown} /> : panel === "settings" ? <SettingsPanel session={session} /> : set && <>
+            <h2>{set.name}</h2>
+            <ol className="song-list">{set.songs.map((s, i) => <li key={s.id}><button type="button" aria-current={i === set.at || undefined} onClick={() => { setPanel(null); set.goTo(i, "start"); }}><span>{i + 1}</span>{s.title}</button></li>)}</ol>
+          </>}
         </aside>}
       </div>
       {told && (told === "performing"

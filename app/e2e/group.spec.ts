@@ -1,40 +1,10 @@
-import { expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
-
-const button = (p: Page, name: string | RegExp) => p.getByRole("button", { name, exact: typeof name === "string" });
-const ink = (p: Page) => p.locator(".sheet .ink .mark, .sheet .highlights .mark");
-
-async function player(browser: Browser, name: string, options: BrowserContextOptions = {}, code = "PLAYERS1") {
-  const context = await browser.newContext(options);
-  const page = await context.newPage();
-  page.on("pageerror", (e) => { throw e; });
-  await page.goto("/");
-  await page.getByLabel("Your name").fill(name);
-  await page.getByLabel("Group code").fill(code.toLowerCase());
-  await button(page, "Join").click();
-  await expect(page.getByRole("heading", { name: "Ceilidh Band" })).toBeVisible();
-  return page;
-}
-async function open(p: Page, title: string) {
-  await p.getByRole("link", { name: title }).click();
-  await expect(p.locator(".sheet canvas").first()).toBeVisible();
-}
-async function at(p: Page, x: number, y: number, n = 0): Promise<[number, number]> {
-  const b = (await p.locator(`.sheet[data-page="${n}"]`).boundingBox())!;
-  return [b.x + x * b.width, b.y + y * b.width];
-}
-async function draw(p: Page, points: [number, number][], n = 0) {
-  await p.mouse.move(...(await at(p, ...points[0], n)));
-  await p.mouse.down();
-  for (const q of points.slice(1)) await p.mouse.move(...(await at(p, ...q, n)), { steps: 5 });
-  await p.mouse.up();
-}
-const tap = async (p: Page, x: number, y: number, n = 0) => p.mouse.click(...(await at(p, x, y, n)));
-const where = (p: Page) => p.locator(".where").innerText();
+import { expect, test, type Page } from "@playwright/test";
+import { at, box, button, draw, ink, open, player, tap, where } from "./helpers";
 
 test("marks are sorted after playing, and only the shared ones reach the others", async ({ browser }) => {
   const ann = await player(browser, "Ann"), ben = await player(browser, "Ben");
   const heard: string[] = []; // everything the server tells Ben about marks
-  ben.on("response", async (r) => { if (r.url().includes("/api/marks?")) heard.push(await r.text().catch(() => "")); });
+  ben.on("response", async (r) => { if (r.url().includes("/api/sync?")) heard.push(await r.text().catch(() => "")); });
   await open(ann, "Swallowtail Jig"); await open(ben, "Swallowtail Jig");
 
   await button(ann, "Pen").click();
@@ -58,7 +28,7 @@ test("marks are sorted after playing, and only the shared ones reach the others"
 
   await button(ann, "Back to scores").click();
   await expect(ann.getByRole("heading", { name: "Who should see your marks?" })).toBeVisible();
-  const text = (await ann.locator("text", { hasText: "My secret note" }).boundingBox())!;
+  const text = await box(ann.locator("text", { hasText: "My secret note" }));
   await ann.mouse.click(text.x + text.width / 2, text.y + text.height / 2);
   await button(ann, "Keep 1 selected private").click();
   await button(ann, "Share all 2").click();
@@ -72,16 +42,16 @@ test("marks are sorted after playing, and only the shared ones reach the others"
   expect(heard.join()).not.toContain("secret");
 
   // the same place on the page for both
-  const box = async (p: Page) => { const s = (await p.locator(".sheet").boundingBox())!, c = (await p.locator("text.chord").boundingBox())!; return [(c.x - s.x) / s.width, (c.y - s.y) / s.width]; };
-  const seen = await box(ben);
+  const place = async (p: Page) => { const s = await box(p.locator(".sheet")), c = await box(p.locator("text.chord")); return [(c.x - s.x) / s.width, (c.y - s.y) / s.width]; };
+  const seen = await place(ben);
   await open(ann, "Swallowtail Jig");
   await expect(ink(ann)).toHaveCount(3);
-  const made = await box(ann);
+  const made = await place(ann);
   expect(seen[0]).toBeCloseTo(made[0], 2); expect(seen[1]).toBeCloseTo(made[1], 2);
 
   // Ann takes the chord back: it goes for Ben and stays for her
   await button(ann, "Select and move").click();
-  const chord = (await ann.locator("text.chord").boundingBox())!;
+  const chord = await box(ann.locator("text.chord"));
   await ann.mouse.click(chord.x + chord.width / 2, chord.y + chord.height / 2);
   await ann.getByRole("radio", { name: "Just me" }).click();
   await expect(ink(ben)).toHaveCount(1, { timeout: 15_000 });
@@ -89,7 +59,7 @@ test("marks are sorted after playing, and only the shared ones reach the others"
 });
 
 test("others' marks can be hidden but not changed, and the leader can take them down", async ({ browser }) => {
-  const cat = await player(browser, "Cat"), lee = await player(browser, "Lee", {}, "LEADERLEADER"), dan = await player(browser, "Dan");
+  const cat = await player(browser, "Cat"), lee = await player(browser, "Lee", {}, true), dan = await player(browser, "Dan");
   for (const p of [cat, lee, dan]) await open(p, "Irish Washerwoman");
   await button(cat, "Music symbols").click();
   await cat.getByRole("radio", { name: "The group" }).click();
@@ -173,7 +143,7 @@ test("drawing, erasing, moving and undo", async ({ browser }) => {
 
   await button(p, "Select and move").click();
   await draw(p, [[0.25, 0.3], [0.25, 0.5]]);
-  const top = async () => { const s = (await p.locator('.sheet[data-page="0"]').boundingBox())!, m = (await ink(p).first().locator("path").first().boundingBox())!; return (m.y - s.y) / s.width; };
+  const top = async () => { const s = (await p.locator('.sheet[data-page="0"]').boundingBox())!, m = await box(ink(p).first().locator("path").first()); return (m.y - s.y) / s.width; };
   expect(await top()).toBeCloseTo(0.5, 1);
   await button(p, "Undo").click(); expect(await top()).toBeCloseTo(0.3, 1);
 
@@ -189,20 +159,23 @@ test("drawing, erasing, moving and undo", async ({ browser }) => {
   await expect(ink(p)).toHaveCount(1);
 });
 
-test("everything works with no connection, and catches up after", async ({ browser }) => {
+test("everything works with no connection, and catches up after", async ({ browser, browserName }) => {
+  // Playwright's WebKit can't load a page with no connection, whatever the page has kept. Opening the app offline on an
+  // iPad has to be tried on an iPad
+  const reload = async (p: Page) => { if (browserName !== "webkit") await p.reload(); };
   const gus = await player(browser, "Gus"), hal = await player(browser, "Hal");
   await button(gus, /Download/).click();
   await expect(button(gus, /Download/)).toHaveCount(0);
   await gus.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   await gus.context().setOffline(true);
-  await gus.reload();
+  await reload(gus);
   await open(gus, "Irish Washerwoman");
   const before = await ink(gus).count();
   await button(gus, "Highlighter").click();
   await gus.getByRole("radio", { name: "The group" }).click();
   await draw(gus, [[0.1, 0.3], [0.5, 0.3]]);
   await expect(ink(gus)).toHaveCount(before + 1);
-  await gus.reload();
+  await reload(gus);
   await expect(ink(gus)).toHaveCount(before + 1);
   await open(hal, "Irish Washerwoman");
   await expect(ink(hal)).toHaveCount(before);
@@ -210,17 +183,60 @@ test("everything works with no connection, and catches up after", async ({ brows
   await expect(ink(hal)).toHaveCount(before + 1, { timeout: 25_000 });
 });
 
+test("the leader's invite link fills in the code", async ({ browser }) => {
+  const lee = await player(browser, "Lee", {}, true);
+  await button(lee, /member/).click();
+  await button(lee, "Copy an invite link").click();
+  const code = (await lee.locator(".group-panel .code").innerText()).trim();
+  const max = await (await browser.newContext()).newPage();
+  await max.goto(`/#join=${code}`);
+  await max.getByLabel("Your name").fill("Max");
+  await button(max, "Join").click();
+  await expect(button(max, "2 members")).toBeVisible();
+  await expect(button(lee, "2 members")).toBeVisible({ timeout: 15_000 });
+  await max.context().close();
+});
+
+test("a server that can't read its scores takes none away", async ({ browser }) => {
+  // with a service worker, WebKit doesn't let a test step in between the app and the server
+  const p = await player(browser, "Nan", { serviceWorkers: "block" });
+  await open(p, "Swallowtail Jig");
+  await button(p, "Back to scores").click();
+  await p.route("**/api/sync?*", async (route) => {
+    // with no tag the server sends everything, as it would after any change
+    const r = await route.fetch({ url: route.request().url().replace(/tag=\w*/, "tag=") }), body = await r.json();
+    await route.fulfill({ response: r, json: { ...body, tag: "trouble", rest: { ...body.rest, scores: null, problem: "Google Drive can't be read just now." } } });
+  });
+  await expect(p.getByText("Google Drive can't be read just now. Scores already on this device still open.")).toBeVisible({ timeout: 15_000 });
+  await open(p, "Swallowtail Jig");
+});
+
+test("downloaded scores open when the server goes off, with no offline copy of the app", async ({ browser }) => {
+  const p = await player(browser, "Lou", { serviceWorkers: "block" }); // as it is over home Wi-Fi, without https
+  await button(p, /Download/).click();
+  await expect(button(p, /Download/)).toHaveCount(0);
+  await p.waitForLoadState("networkidle");
+  await p.context().setOffline(true);
+  for (const title of ["Swallowtail Jig", "Fax scan", "Jpeg2000 scan"]) {
+    await open(p, title);
+    await expect.poll(() => darkness(p)).toBeGreaterThan(0.01);
+    await button(p, "Back to scores").click();
+  }
+});
+
+// how much of the page is printed on. A scan that couldn't be decoded is blank
+const darkness = (p: Page) => p.locator(".sheet canvas").first().evaluate((c: HTMLCanvasElement) => {
+  const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i] < 128) n++;
+  return n / (c.width * c.height);
+});
+
 for (const [title, kind] of [["Fax scan", "black and white"], ["Jpeg2000 scan", "grey"]]) {
   test(`scanned pages are drawn: ${kind}`, async ({ browser }) => {
     const p = await player(browser, "Kit");
     await open(p, title);
-    const dark = () => p.locator(".sheet canvas").first().evaluate((c: HTMLCanvasElement) => {
-      const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
-      let n = 0;
-      for (let i = 0; i < d.length; i += 4) if (d[i] < 128) n++;
-      return n / (c.width * c.height);
-    });
-    await expect.poll(dark).toBeGreaterThan(0.01);
+    await expect.poll(() => darkness(p)).toBeGreaterThan(0.01);
   });
 }
 
@@ -228,8 +244,9 @@ test("chord files from the chord tools become marks to sort", async ({ browser }
   const p = await player(browser, "Ida");
   await p.locator('input[accept*="json"]').setInputFiles("e2e/Swallowtail Jig.json");
   await expect(p.getByRole("status")).toContainText("3 chords added to Swallowtail Jig");
+  await button(p, "Close").click();
   await p.locator('input[accept*="json"]').setInputFiles("e2e/Swallowtail Jig.json"); // again: replaced, not doubled
-  await expect(button(p, "Sort 3 marks")).toBeVisible();
+  await expect(p.getByRole("status")).toContainText("3 chords added to Swallowtail Jig");
   await button(p, "Sort 3 marks").click();
   await expect(p.locator("text.chord", { hasText: "Bm7" })).toBeVisible();
   await button(p, "Keep all 3 private").click();
