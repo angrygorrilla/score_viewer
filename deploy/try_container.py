@@ -3,12 +3,16 @@
     python deploy/try_container.py score-viewer
 """
 import json
+import os
 import re
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import deploy
 
 AT = "http://127.0.0.1:8099"
 
@@ -33,7 +37,7 @@ name = "score-viewer-try"
 subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 subprocess.run(["docker", "run", "-d", "--name", name, "--network=host", "--memory=512m", "-e", "PORT=8099",
                 "-e", "FIRESTORE_EMULATOR_HOST=127.0.0.1:8086", "-e", "READER_PROJECT=demo-score-viewer", "-e", "READER_DATABASE=reader",
-                "-e", "READER_ADMIN_KEY=sesame", "-e", "READER_ACCOUNT=reader@example.com", sys.argv[1]], check=True)
+                "-e", "READER_ADMIN_KEY=sesame", "-e", "READER_ACCOUNT=reader@example.com", "-e", "READER_LABEL=dev", sys.argv[1]], check=True)
 try:
     for _ in range(60):
         try:
@@ -42,7 +46,7 @@ try:
         except OSError:
             time.sleep(0.5)
     status, page, headers = get("/")
-    check("the app is served", status == 200 and "<title>Score Viewer</title>" in page)
+    check("the app is served", status == 200 and "<title>Score Viewer (dev)</title>" in page)
     check("with its safety headers", "default-src 'self'" in headers["Content-Security-Policy"] and headers["Strict-Transport-Security"])
     script = re.search(r'src="\./(assets/[^"]+\.js)"', page)[1]
     check("its code is there, and kept by browsers", "immutable" in get(f"/{script}")[2]["Cache-Control"])
@@ -55,6 +59,11 @@ try:
     check("a folder it can't see is explained", status == 400 and "Share the folder with reader@example.com" in answer)
     who = subprocess.run(["docker", "exec", name, "python", "-c", "import os; print(os.getuid())"], capture_output=True, text=True).stdout.strip()
     check("it doesn't run as root", who not in ("", "0"))
+    check("the check before a release passes it", deploy.trouble(AT) is None)
+    subprocess.run(["docker", "pause", "firestore"], check=True)
+    problem = deploy.trouble(AT)
+    subprocess.run(["docker", "unpause", "firestore"], check=True)
+    check(f"and stops one that can't reach its database: {problem}", "database" in str(problem))
     began = time.time()
     subprocess.run(["docker", "stop", "-t", "9", name], capture_output=True)
     check("it stops when told to", time.time() - began < 5)

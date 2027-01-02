@@ -214,6 +214,20 @@ class Hosted(DriveTest):
             self.assertEqual(self.join(code).status_code, 403)
         self.assertEqual(self.http.post("/api/join", json=[1]).status_code, 400)
 
+    def test_the_dev_app_says_so(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, text in (("index.html", "<title>Score Viewer</title>"), ("manifest.webmanifest", '{"name": "Score Viewer", "short_name": "Scores"}')):
+                with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+            store = new_store(os.path.join(folder, "other.sqlite3"))
+            dev = hosted_app(store, self.library, "sesame", app_folder=folder, label="dev").test_client()
+            self.assertIn("<title>Score Viewer (dev)</title>", dev.get("/").text)
+            r = dev.get("/manifest.webmanifest")
+            self.assertEqual((r.json["name"], r.json["short_name"], r.headers["Cache-Control"]), ("Score Viewer (dev)", "Scores (dev)", "no-cache"))
+            with hosted_app(store, self.library, "sesame", app_folder=folder, label="").test_client().get("/") as real:
+                self.assertIn(b"<title>Score Viewer</title>", real.data)
+            getattr(getattr(store, "_db", None), "close", lambda: None)()
+
     def test_safety_headers(self):
         r = self.http.get("/api/hello")
         self.assertIn("default-src 'self'", r.headers["Content-Security-Policy"])
@@ -241,22 +255,22 @@ class Commands(DriveTest):
         return out.getvalue()
 
     def test_a_group_from_start_to_finish(self):
-        self.assertIn("no groups yet", self.command("groups"))
-        made = self.command("group", "--name", "Our band", "--folder", f"https://drive.google.com/drive/folders/{ROOT}?usp=sharing")
+        self.assertIn("no groups yet", self.command("groups", "--app", "prod"))
+        made = self.command("group", "--app", "prod", "--name", "Our band", "--folder", f"https://drive.google.com/drive/folders/{ROOT}?usp=sharing")
         self.assertIn("Our band: 3 scores", made)
         group = self.store.groups()[0]
         self.assertIn(f"/#join={group['join_code']}", made)
-        self.assertIn(group["leader_code"], self.command("groups"))
-        self.assertNotIn(group["join_code"], self.command("new-codes", "--group", group["id"]))
-        self.command("folder", "--group", group["id"], "--folder", OTHER)
+        self.assertIn(group["leader_code"], self.command("groups", "--app", "prod"))
+        self.assertNotIn(group["join_code"], self.command("new-codes", "--app", "prod", "--group", group["id"]))
+        self.command("folder", "--app", "prod", "--group", group["id"], "--folder", OTHER)
         self.assertEqual(self.store.groups()[0]["folder"], OTHER)
 
     def test_problems_are_explained(self):
         with self.assertRaisesRegex(SystemExit, "Share the folder with reader@example.com"):
-            self.command("group", "--name", "x", "--folder", "not-shared-folder-1")
+            self.command("group", "--app", "prod", "--name", "x", "--folder", "not-shared-folder-1")
         self.key = "wrong"
         with self.assertRaisesRegex(SystemExit, "admin key is wrong"):
-            self.command("groups")
+            self.command("groups", "--app", "prod")
 
 
 if __name__ == "__main__":

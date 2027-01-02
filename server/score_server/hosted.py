@@ -6,6 +6,7 @@ Google Drive. deploy/deploy.py puts it there. Its settings are environment varia
     READER_PROJECT, READER_DATABASE   where the Firestore database is
     READER_ADMIN_KEY                  what deploy.py shows to prove that it may make groups
     READER_ACCOUNT                    this server's Google address, which folders are shared with
+    READER_LABEL                      "dev" for the app that changes are tried on. Empty for the real one
     PORT                              set by Cloud Run
 """
 import hmac
@@ -104,7 +105,8 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # Cloud Run stops servers that nobody is using
     env = os.environ
     store = FirestoreStore(env.get("READER_PROJECT") or None, env.get("READER_DATABASE") or "(default)")
-    app = hosted_app(store, DriveLibrary(), env.get("READER_ADMIN_KEY", ""), env.get("READER_ACCOUNT", "this server's address"))
+    app = hosted_app(store, DriveLibrary(), env.get("READER_ADMIN_KEY", ""), env.get("READER_ACCOUNT", "this server's address"),
+                     label=env.get("READER_LABEL"))
     # scores are big and tablets can be slow: what waits to be sent is kept small, since all of it is in memory
     serve(app, host="0.0.0.0", port=int(env.get("PORT", 8080)), threads=16, outbuf_high_watermark=1024 * 1024, ident=None)
 

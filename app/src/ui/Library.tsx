@@ -9,6 +9,10 @@ import { Icon } from "./icons";
 export const openScore = (id: string) => { location.hash = `#/score/${id}`; };
 export const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
+// "dev" on the copy for trying changes out, where the server adds it to the page's title. Nothing on the real one
+const LABEL = /\((.+)\)$/.exec(document.title)?.[1];
+export const AppLabel = () => LABEL ? <span className="app-label">{LABEL}</span> : null;
+
 export function Library({ session, onSort }: { session: Session; onSort: (s: Score) => void }) {
   const [find, setFind] = useState("");
   const [group, setGroup] = useState(false);
@@ -49,7 +53,7 @@ export function Library({ session, onSort }: { session: Session; onSort: (s: Sco
   return (
     <main className="library">
       <header>
-        <h1>{session.group?.name ?? "Scores"}</h1>
+        <h1>{session.group?.name ?? "Scores"} <AppLabel /></h1>
         {session.group && <button type="button" className="labelled" aria-expanded={group} onClick={() => setGroup(!group)}><Icon name="people" />{session.group.members.length} {session.group.members.length === 1 ? "member" : "members"}{session.connection === "offline" && ", offline"}</button>}
       </header>
       {group && session.group && <GroupPanel session={session} />}
@@ -127,7 +131,7 @@ export function Join({ session, onSkip }: { session: Session; onSkip: () => void
   };
   return (
     <main className="join">
-      <h1>Join your group</h1>
+      <h1>Join your group <AppLabel /></h1>
       <p>You'll get the group's scores, and the marks people share on them.</p>
       <form onSubmit={(e) => void submit(e)}>
         <label>Your name<input value={name} onChange={(e) => setName(e.target.value)} required maxLength={40} autoComplete="name" autoFocus /></label>

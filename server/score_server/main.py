@@ -4,12 +4,13 @@ Serves the app and the group's API on one address. Everyone on the same network 
 hosted.py is the same thing for Google Cloud.
 """
 import argparse
+import io
 import os
 import socket
 import time
 from collections import defaultdict, deque
 
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
 from .api import group_blueprint
 from .library import FolderLibrary
@@ -28,7 +29,8 @@ HEADERS = {
 }
 
 
-def create_app(store, library, app_folder=APP, linked=None):
+#label: what to add to the app's name, such as "dev", so that a copy for trying things out isn't taken for the real one
+def create_app(store, library, app_folder=APP, linked=None, label=None):
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
     wrong = defaultdict(deque)
@@ -70,7 +72,13 @@ def create_app(store, library, app_folder=APP, linked=None):
             abort(404)
         if not os.path.isfile(os.path.join(app_folder, "index.html")):
             return "The app hasn't been built yet. Run: npm --prefix app install && npm --prefix app run build", 503
-        response = send_from_directory(app_folder, path)
+        kind = {"index.html": "text/html", "manifest.webmanifest": "application/manifest+json"}.get(path)
+        if label and kind:
+            with open(os.path.join(app_folder, path), encoding="utf-8") as f:
+                text = f.read().replace("Score Viewer", f"Score Viewer ({label})").replace('"short_name": "Scores"', f'"short_name": "Scores ({label})"')
+            response = send_file(io.BytesIO(text.encode()), mimetype=kind)
+        else:
+            response = send_from_directory(app_folder, path)
         # files in assets/ have their content's hash in their name; the rest must be checked each time
         response.headers["Cache-Control"] = "max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
         return response

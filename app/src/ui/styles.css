@@ -50,6 +50,7 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--text); f
 .library, .join { max-width: 860px; margin: 0 auto; padding: 28px max(20px, env(safe-area-inset-left)) 60px; }
 .library > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .library h1, .join h1 { font-size: 34px; line-height: 1.15; }
+.app-label { display: inline-block; vertical-align: middle; padding: 2px 10px; border-radius: 6px; background: var(--wood); color: #1d2529; font-size: 16px; font-weight: 700; line-height: 1.4; }
 .finder { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 8px; }
 .finder input[type="search"] { flex: 1 1 230px; width: auto; }
 .library section h2 { font-size: 17px; padding: 26px 0 6px; border-bottom: 2px solid var(--text); }
