@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { button, draw, ink, player, playing, visit, where } from "./helpers";
+import { expect, type Page } from "@playwright/test";
+import { button, draw, ink, player, playing, visit, where, test } from "./helpers";
 
 const songs = (p: Page) => p.locator(".songs .song .title");
 const add = async (p: Page, ...titles: string[]) => { for (const t of titles) await button(p, `Add ${t}`).click(); };

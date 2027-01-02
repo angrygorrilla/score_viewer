@@ -1,15 +1,21 @@
-import { expect, test, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
+import { expect, test as base, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
 
 export const button = (p: Page, name: string | RegExp) => p.getByRole("button", { name, exact: typeof name === "string" });
 export const ink = (p: Page) => p.locator(".sheet .ink .mark, .sheet .highlights .mark");
 
-// everyone in one test is in one group, which no other test or repeat of it uses
+// Everyone in one test is in one group, which no other test or repeat of it uses. Each test file has to take `test`
+// from here: hooks written in this file would only ever belong to the first test file that loads it
 const contexts: BrowserContext[] = [];
 let group = "";
-test.beforeEach(() => { group = `T${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase(); });
+export const test = base.extend<{ band: void }>({
+  band: [async ({}, use) => { // eslint-disable-line no-empty-pattern
+    group = `T${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
+    await use();
+    for (const c of contexts.splice(0)) await c.close();
+  }, { auto: true }],
+});
 // for a test whose group starts with no scores, and keeps its own
 export const ownScores = () => { group = `OWN${group}`; };
-test.afterEach(async () => { for (const c of contexts.splice(0)) await c.close(); });
 
 export async function visit(browser: Browser, options: BrowserContextOptions = {}) {
   const context = await browser.newContext(options);

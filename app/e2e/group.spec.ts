@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { at, box, button, draw, ink, open, player, tap, where } from "./helpers";
+import { expect, type Page } from "@playwright/test";
+import { at, box, button, draw, ink, open, player, tap, where, test } from "./helpers";
 
 test("marks are sorted after playing, and only the shared ones reach the others", async ({ browser }) => {
   const ann = await player(browser, "Ann"), ben = await player(browser, "Ben");

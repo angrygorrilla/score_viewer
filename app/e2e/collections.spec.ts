@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { button, draw, ink, open, ownScores, player } from "./helpers";
+import { expect, type Page } from "@playwright/test";
+import { button, draw, ink, open, ownScores, player, test } from "./helpers";
 
 const PDF = (name: string) => `e2e/scores/${name}.pdf`;
 const link = (p: Page, title: string) => p.getByRole("link", { name: title, exact: true });

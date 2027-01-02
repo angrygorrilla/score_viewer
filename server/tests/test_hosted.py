@@ -347,7 +347,7 @@ class Hosted(DriveTest):
         _, lee, _ = self.new_group()
         self.assertIn("isn't a PDF", self.add(lee, "x", data=b"GIF89a").json["description"])
         for more in ({"pieces": 2}, {"size": 999}):  # a piece that never came, and one cut short
-            self.assertIn("Add it again", self.add(lee, "x", **more).json["description"])
+            self.assertEqual(self.add(lee, "x", **more).status_code, 503)
         for title, folder in (("", ""), ("a/b", ""), ("x" * 201, ""), ("x", "_Removed"), ("x", "a/.b"), ("x\n", ""), ("x", "a/b/c/d/e/f")):
             self.assertEqual(self.add(lee, title, folder).status_code, 400, (title, folder))
         self.assertEqual(self.http.put("/api/uploads/up/25", data=b"x", headers=lee).status_code, 400)
