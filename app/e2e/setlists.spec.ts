@@ -121,7 +121,7 @@ test("a concert from the PDF manager can be played and copied, not changed", asy
 test("setlists work with no group at all", async ({ browser }) => {
   const p = await visit(browser);
   await button(p, "Use my own PDFs without a group").click();
-  await p.locator('input[accept*="pdf"]').setInputFiles(["e2e/scores/Jigs/Swallowtail Jig.pdf", "e2e/scores/Jigs/Irish Washerwoman.pdf"]);
+  await p.getByLabel("PDFs to open").setInputFiles(["e2e/scores/Jigs/Swallowtail Jig.pdf", "e2e/scores/Jigs/Irish Washerwoman.pdf"]);
   await button(p, "Make a setlist from On this device only").click();
   await p.getByRole("link", { name: "Play from the top" }).click();
   await playing(p, "Irish Washerwoman");

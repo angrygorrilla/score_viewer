@@ -4,6 +4,7 @@ the same tests run on both (tests/test_server.py with SCORE_STORE=firestore).
     groups/<id>                 name, plan, folder, codes, seq, version
     groups/<id>/members/<id>    name, role, joined_at
     groups/<id>/marks/<id>      author, rev, device, removed, score, seq, and the whole mark as JSON text
+    groups/<id>/scores/<id>     title, folder, edition, size, removed: the scores the app keeps itself (own.py)
     groups/<id>/setlists/<id>   name, author, rev, made_at, and the items as JSON text
     codes/<code>                the group a code joins, and as what
     tokens/<hash of a token>    the member whose device holds it
@@ -65,7 +66,8 @@ class FirestoreStore:
         return [{"id": s.id, **s.to_dict()} for s in self._db.collection("groups").order_by("made_at").stream()]
 
     def update_group(self, group_id, **changes):
-        """Any of name and folder, and new codes: both of them, or neither."""
+        """Any of name, folder and members_add, and new codes: both of them, or neither. With nothing, it only says
+        that something has changed."""
         batch = self._db.batch()
         if "join_code" in changes:
             old = self.get_group(group_id)
@@ -109,6 +111,24 @@ class FirestoreStore:
     def members(self, group_id):
         found = self._group(group_id).collection("members").order_by("joined_at").stream()
         return [{"id": s.id, "name": s.get("name"), "role": s.get("role")} for s in found]
+
+    # ---- the scores the app keeps itself. Whoever changes them calls update_group afterwards (library.py) ----
+
+    def kept_scores(self, group_id):
+        return [{"id": s.id, **s.to_dict()} for s in self._group(group_id).collection("scores").stream()]
+
+    def keep_score(self, group_id, score):
+        self._group(group_id).collection("scores").document(score["id"]).set(
+            {**{k: v for k, v in score.items() if k != "id"}, "removed": False})
+
+    def change_kept_scores(self, group_id, ids, **changes):
+        scores = self._group(group_id).collection("scores")
+        there = [s.reference for s in self._db.get_all([scores.document(i) for i in ids]) if s.exists]
+        for at in range(0, len(there), 400):
+            batch = self._db.batch()
+            for ref in there[at:at + 400]:
+                batch.update(ref, changes)
+            batch.commit()
 
     # ---- marks ----
 

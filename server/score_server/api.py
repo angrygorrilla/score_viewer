@@ -18,6 +18,7 @@ from functools import wraps
 from flask import Blueprint, Response, g, jsonify, request
 
 from .library import LibraryError
+from .own import PIECE, PIECES
 from .rules import LEADER
 
 MAX_BATCH = 500
@@ -25,6 +26,7 @@ MAX_POINTS = 20000
 MAX_TEXT = 500
 MAX_ITEMS = 300
 MAX_REV = 10**9
+MAX_SORTED = 100  # scores moved in one request. In Google Drive each is a request of its own
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
 PLACED = {"text": "text", "chord": "text", "stamp": "stamp"}  # type -> the field that says what it shows
@@ -98,6 +100,18 @@ def check_items(items):
     return made
 
 
+def check_folder(v):
+    """A collection's name, or None if it can't be one. One inside another is "Jigs/Session"; "" is in none."""
+    if not isinstance(v, str) or len(v) > 200 or not v.isprintable():
+        return None
+    names = [n.strip() for n in v.split("/") if n.strip()]
+    return None if len(names) > 5 or any(n.startswith((".", "_")) for n in names) else "/".join(names)
+
+
+def check_title(v):
+    return v.strip() if isinstance(v, str) and 0 < len(v.strip()) <= 200 and v.isprintable() and "/" not in v else None
+
+
 def group_blueprint(store, library, who, linked=None):
     bp = Blueprint("group", __name__)
 
@@ -109,6 +123,38 @@ def group_blueprint(store, library, who, linked=None):
                 return _error("not_a_member", "This device isn't in the group any more. Join again with the group's code.", 401)
             return f(*args, **kwargs)
         return decorated
+
+    def body():
+        sent = request.get_json(silent=True)
+        return sent if isinstance(sent, dict) else {}
+
+    #what this member may do with the group's scores
+    def may(group):
+        can, leads = library.can(group), g.member["role"] == LEADER
+        return {"add": can["add"] and (leads or bool(group.get("members_add"))), "sort": can["sort"] and leads}
+
+    #runs an endpoint that changes scores, if this member may, with the group. Everyone hears of it at their next sync
+    def changes_scores(need):
+        def decorate(f):
+            @wraps(f)
+            @member_only
+            def decorated(*args, **kwargs):
+                group = store.get_group(g.member["group_id"])
+                try:
+                    if not may(group)[need]:
+                        return _error("not_allowed", "Only the group's leader can do that.", 403)
+                    try:
+                        return f(group, *args, **kwargs)
+                    finally:
+                        store.update_group(group["id"])  # even if it failed half way
+                except LibraryError as error:
+                    return _error("no_library", str(error), 503)
+            return decorated
+        return decorate
+
+    def some_ids():
+        ids = body().get("ids")
+        return ids if isinstance(ids, list) and 0 < len(ids) <= MAX_SORTED and all(isinstance(i, str) and ID.fullmatch(i) for i in ids) else None
 
     #what anyone may ask: whether a group server is here, and how people prove who they are
     @bp.get("/hello")
@@ -133,15 +179,16 @@ def group_blueprint(store, library, who, linked=None):
         since = since if 0 <= since <= group["seq"] else 0
         marks, seq, more = ([], since, False) if since == group["seq"] else store.marks_since(group["id"], since)
         try:
-            scores, problem = library.scores(group), None
+            scores, can, problem = library.scores(group), may(group), None
         except LibraryError as error:
-            scores, problem = None, str(error)
+            scores, can, problem = None, {"add": False, "sort": False}, str(error)
         lists = linked_lists()
-        known = json.dumps([group["id"], group["version"], g.member["role"], scores, problem, lists], sort_keys=True)
+        known = json.dumps([group["id"], group["version"], g.member["role"], scores, can, problem, lists], sort_keys=True)
         tag, rest = hashlib.sha256(known.encode()).hexdigest()[:24], None
         if tag != request.args.get("tag"):
             rest = {"group": {"id": group["id"], "name": group["name"], "plan": group["plan"], "me": g.member["id"],
-                              "role": g.member["role"], "members": store.members(group["id"]),
+                              "role": g.member["role"], "members": store.members(group["id"]), "can": can,
+                              "members_add": bool(group.get("members_add")),
                               **({"join_code": group["join_code"]} if g.member["role"] == LEADER else {})},
                     "scores": scores, "problem": problem, "setlists": store.setlists(group["id"]), "linked": lists}
         return jsonify({"marks": marks, "next": seq, "more": more, "tag": tag, "rest": rest})
@@ -162,6 +209,86 @@ def group_blueprint(store, library, who, linked=None):
                             headers={"X-Edition": edition, "X-Size": str(size), "Cache-Control": "no-store"})
         response.call_on_close(f.close)
         return response
+
+    #one piece of a PDF that is being added. `upload` is an id the app makes up, and pieces are numbered from 0
+    @bp.put("/uploads/<string:upload>/<int:n>")
+    @member_only
+    def put_piece(upload, n):
+        group, data = store.get_group(g.member["group_id"]), request.get_data()
+        if not ID.fullmatch(upload) or not 0 <= n < PIECES or not 0 < len(data) <= PIECE:
+            return _error("bad_piece", "This score is too big to add. The most is 200 MB.", 400)
+        if n == 0 and b"%PDF-" not in data[:1024]:
+            return _error("not_a_pdf", "This file isn't a PDF.", 400)
+        try:
+            if not may(group)["add"]:
+                return _error("not_allowed", "Only the group's leader can add scores.", 403)
+            library.keep_piece(group, g.member["id"], upload, n, data)
+        except LibraryError as error:
+            return _error("no_library", str(error), 503)
+        return "", 204
+
+    #body: {upload, pieces, size, title, folder}, and `replace` to make it a new version of that score, which keeps its
+    #marks, name and place. Answers {id, edition}
+    @bp.post("/scores")
+    @changes_scores("add")
+    def add_score(group):
+        b = body()
+        title, folder, replace = check_title(b.get("title")), check_folder(b.get("folder")), b.get("replace")
+        if not isinstance(b.get("upload"), str) or not ID.fullmatch(b["upload"]) or not _whole(b.get("pieces"), 1, PIECES) \
+                or not _whole(b.get("size"), 1, PIECE * PIECES) or not title or folder is None \
+                or not (replace is None or isinstance(replace, str) and ID.fullmatch(replace)):
+            return _error("bad_score", "A score needs a name of up to 200 letters, with no slash in it.", 400)
+        if replace and g.member["role"] != LEADER:
+            return _error("not_allowed", "Only the group's leader can replace a score.", 403)
+        return jsonify(library.add(group, g.member["id"], b["upload"], b["pieces"], b["size"], title, folder, replace))
+
+    #body: {ids, folder}
+    @bp.post("/scores/move")
+    @changes_scores("sort")
+    def move_scores(group):
+        ids, folder = some_ids(), check_folder(body().get("folder"))
+        if not ids or folder is None:
+            return _error("bad_folder", "A collection's name can't begin with a dot or an underscore.", 400)
+        library.move(group, ids, folder)
+        return "", 204
+
+    #body: {title}
+    @bp.post("/scores/<string:score_id>/title")
+    @changes_scores("sort")
+    def rename_score(group, score_id):
+        title = check_title(body().get("title"))
+        if not title:
+            return _error("bad_score", "A score needs a name of up to 200 letters, with no slash in it.", 400)
+        library.rename(group, score_id, title)
+        return "", 204
+
+    #body: {ids}. Nothing is deleted, and the marks stay with them
+    @bp.post("/scores/<any(remove, restore):what>")
+    @changes_scores("sort")
+    def remove_or_restore(group, what):
+        ids = some_ids()
+        if not ids:
+            return _error("bad_request", "Choose some scores first.", 400)
+        getattr(library, what)(group, ids)
+        return "", 204
+
+    @bp.get("/scores/removed")
+    @member_only
+    def removed_scores():
+        group = store.get_group(g.member["group_id"])
+        try:
+            return jsonify({"scores": library.removed(group) if may(group)["sort"] else []})
+        except LibraryError as error:
+            return _error("no_library", str(error), 503)
+
+    #body: {members_add}: whether everyone may add scores, or only the leader
+    @bp.post("/group")
+    @member_only
+    def change_group():
+        if g.member["role"] != LEADER or not isinstance(body().get("members_add"), bool):
+            return _error("not_allowed", "Only the group's leader can do that.", 403)
+        store.update_group(g.member["group_id"], members_add=body()["members_add"])
+        return "", 204
 
     #body: {marks: [...]}. Answers {refused: {id: reason}}; every mark not named there is stored
     @bp.post("/marks")

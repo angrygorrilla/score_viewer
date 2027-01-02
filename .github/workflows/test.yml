@@ -39,14 +39,18 @@ jobs:
           docker run -d --name firestore -p 8086:8086 gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators \
             gcloud emulators firestore start --host-port=0.0.0.0:8086 --project=demo-score-viewer
           timeout 120 sh -c 'until curl -sf http://127.0.0.1:8086/; do sleep 1; done'
+      - name: Start a stand-in for Cloud Storage
+        run: |
+          docker run -d --name storage -p 4443:4443 fsouza/fake-gcs-server -scheme http -port 4443 -public-host 127.0.0.1:4443
+          timeout 60 sh -c 'until curl -sf http://127.0.0.1:4443/storage/v1/b?project=x; do sleep 1; done'
       - run: python -m unittest discover -s server/tests
-        env: { SCORE_STORE: firestore }
+        env: { SCORE_STORE: firestore, STORAGE_EMULATOR_HOST: "http://127.0.0.1:4443" }
       - name: Build the container
         run: docker build -t score-viewer .
       - name: Try the container
         run: python deploy/try_container.py score-viewer
       - if: failure()
-        run: docker logs firestore | tail -30
+        run: docker logs firestore | tail -30; docker logs storage | tail -30
 
   whole-app:
     name: whole app (${{ matrix.device }})

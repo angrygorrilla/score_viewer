@@ -39,9 +39,10 @@ class Plans(unittest.TestCase):
     def test_a_server_gets_only_its_own_database_and_key(self):
         for app, end in (("prod", ""), ("dev", "-dev")):
             given = [c for c in plan("setup", "--app", app) if f"serviceAccount:reader-api{end}@p1.iam.gserviceaccount.com" in c]
-            self.assertEqual([c[c.index("--role") + 1] for c in given], ["roles/datastore.user", "roles/secretmanager.secretAccessor"])
+            self.assertEqual([c[c.index("--role") + 1] for c in given], ["roles/datastore.user", "roles/secretmanager.secretAccessor", "roles/storage.objectUser"])
             self.assertTrue(any(a.startswith("--condition-from-file=") for a in given[0]))
             self.assertIn(f"reader-admin-key{end}", given[1])
+            self.assertIn(f"gs://p1-reader{end}-scores", given[2])
 
     def test_the_apps_share_nothing(self):
         prod, dev = vars(deploy.Config("prod")), vars(deploy.Config("dev"))
@@ -92,6 +93,10 @@ class Plans(unittest.TestCase):
         more = ("--app", "prod", "--database", "reader-2")
         self.assertIn("--database=reader-2", find(plan("setup", *more), "backups", "schedules", "--recurrence=daily")[0])
         self.assertIn("READER_DATABASE=reader-2", " ".join(find(plan("deploy", *more), "run", "deploy")[0]))
+
+    def test_scores_are_never_public(self):
+        made = find(plan("setup"), "buckets", "create")
+        self.assertEqual([("--public-access-prevention" in c) for c in made], [True, True])
 
     def test_costs_are_capped(self):
         for c in find(plan("setup") + plan("deploy", "--app", "prod"), "run", "deploy"):

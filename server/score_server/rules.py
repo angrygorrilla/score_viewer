@@ -10,8 +10,8 @@ def new_code(length):
 
 
 def new_group(name, folder=None):
-    """`folder` is the Google Drive folder its scores are in, if that is where they come from (drive.py)."""
-    return {"id": secrets.token_hex(8), "name": name, "plan": "free", "folder": folder,
+    """`folder` is the Google Drive folder its scores are in (drive.py). With none, the app keeps them (own.py)."""
+    return {"id": secrets.token_hex(8), "name": name, "plan": "free", "folder": folder, "members_add": False,
             "join_code": new_code(8), "leader_code": new_code(12)}
 
 

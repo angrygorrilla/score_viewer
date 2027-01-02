@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS groups (
     join_code   TEXT NOT NULL UNIQUE,
     leader_code TEXT NOT NULL UNIQUE,
     folder      TEXT,                         -- its Google Drive folder, if its scores come from one (drive.py)
+    members_add INTEGER NOT NULL DEFAULT 0,   -- 1 if everyone may add scores, and not only the leader
     seq         INTEGER NOT NULL DEFAULT 0,   -- goes up by one with every mark stored
     version     INTEGER NOT NULL DEFAULT 0    -- goes up with every change to its members or setlists
 );
@@ -39,6 +40,16 @@ CREATE TABLE IF NOT EXISTS scores (
     size     INTEGER NOT NULL,
     mtime    REAL NOT NULL,
     present  INTEGER NOT NULL,                -- 0 once the file is gone; its marks are kept in case it returns
+    PRIMARY KEY (group_id, id)
+);
+CREATE TABLE IF NOT EXISTS kept_scores (      -- scores the app keeps itself (own.py)
+    group_id TEXT NOT NULL REFERENCES groups (id),
+    id       TEXT NOT NULL,
+    title    TEXT NOT NULL,
+    folder   TEXT NOT NULL,
+    edition  TEXT NOT NULL,
+    size     INTEGER NOT NULL,
+    removed  INTEGER NOT NULL DEFAULT 0,      -- 1 once taken out of the group. It can be put back
     PRIMARY KEY (group_id, id)
 );
 CREATE TABLE IF NOT EXISTS marks (
@@ -98,7 +109,8 @@ class Store:
         self._db.execute("PRAGMA journal_mode = WAL")
         self._db.executescript(SCHEMA)
         have = {c["name"] for c in self._db.execute("PRAGMA table_info(groups)")}
-        for column, kind in (("folder", "TEXT"), ("version", "INTEGER NOT NULL DEFAULT 0")):  # made before these were
+        for column, kind in (("folder", "TEXT"), ("version", "INTEGER NOT NULL DEFAULT 0"),
+                             ("members_add", "INTEGER NOT NULL DEFAULT 0")):  # made before these were
             if column not in have:
                 self._db.execute(f"ALTER TABLE groups ADD COLUMN {column} {kind}")
 
@@ -139,9 +151,10 @@ class Store:
         return self._rows("SELECT * FROM groups ORDER BY rowid")
 
     def update_group(self, group_id, **changes):
-        """Any of name and folder, and new codes: both of them, or neither."""
+        """Any of name, folder and members_add, and new codes: both of them, or neither. With nothing, it only says
+        that something has changed."""
         with self._change() as db:
-            for column in ("name", "folder", "join_code", "leader_code"):
+            for column in ("name", "folder", "members_add", "join_code", "leader_code"):
                 if column in changes:
                     db.execute(f"UPDATE groups SET {column} = ? WHERE id = ?", (changes[column], group_id))
             self._changed(db, group_id)
@@ -182,6 +195,22 @@ class Store:
             db.execute("UPDATE scores SET present = 0 WHERE group_id = ?", (group_id,))
             db.executemany("INSERT OR REPLACE INTO scores VALUES (:group_id, :id, :path, :edition, :size, :mtime, 1)",
                            [{**s, "group_id": group_id} for s in scores])
+
+    #the ones the app keeps itself. Whoever changes them calls update_group afterwards (library.py)
+    def kept_scores(self, group_id):
+        return [{**r, "removed": bool(r["removed"])} for r in
+                self._rows("SELECT id, title, folder, edition, size, removed FROM kept_scores WHERE group_id = ?", group_id)]
+
+    def keep_score(self, group_id, score):
+        with self._change() as db:
+            db.execute("INSERT OR REPLACE INTO kept_scores VALUES (:group_id, :id, :title, :folder, :edition, :size, 0)",
+                       {**score, "group_id": group_id})
+
+    def change_kept_scores(self, group_id, ids, **changes):
+        columns = [c for c in ("title", "folder", "edition", "size", "removed") if c in changes]
+        with self._change() as db:
+            db.executemany(f"UPDATE kept_scores SET {', '.join(f'{c} = ?' for c in columns)} WHERE group_id = ? AND id = ?",
+                           [(*(changes[c] for c in columns), group_id, i) for i in ids])
 
     # ---- marks ----
 

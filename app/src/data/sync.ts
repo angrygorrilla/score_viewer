@@ -1,10 +1,12 @@
 // Talks to the group's server: sends this device's shared marks, and fetches everyone else's.
-import { receive, toSend, type LocalMark, type Mark } from "../core/marks";
+import { newId, receive, toSend, type LocalMark, type Mark } from "../core/marks";
 import { copyOf, type Item, type Setlist } from "../core/setlists";
 import type { Db, Score } from "./db";
 
 export interface Member { id: string; name: string; role: "leader" | "member" }
-export interface Group { id: string; name: string; me: string; role: Member["role"]; members: Member[]; join_code?: string }
+// what this member may do with the group's scores: put new ones in, and move, rename and take out the ones there are
+export interface Can { add: boolean; sort: boolean }
+export interface Group { id: string; name: string; me: string; role: Member["role"]; members: Member[]; join_code?: string; can?: Can; members_add?: boolean }
 export interface GroupList { id: string; name: string; author: string; rev: number; items: Item[] }
 export interface Rest {
   group: Group;
@@ -20,6 +22,9 @@ export class ApiError extends Error {
   constructor(public code: string, message: string) { super(message); }
 }
 export const isOffline = (e: unknown) => e instanceof ApiError && e.code === "offline";
+
+const PIECE = 8 * 1024 * 1024; // bytes; the server's limit for one piece
+const LOT = 50; // scores sorted in one request
 
 export type Fetch = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -43,6 +48,13 @@ export function makeApi(token: string | null, send: Fetch = (p, i) => fetch(p, i
   };
   const post = (path: string, body: unknown) =>
     json(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  // the same, where there is nothing to answer
+  const tell = async (path: string, body: unknown) => {
+    await call(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  };
+  const inLots = async (ids: string[], send: (some: string[]) => Promise<void>) => {
+    for (let i = 0; i < ids.length; i += LOT) await send(ids.slice(i, i + LOT));
+  };
   return {
     // whether a group server is here
     hello: async (): Promise<boolean> => Boolean((await json("/hello")).login),
@@ -64,6 +76,19 @@ export function makeApi(token: string | null, send: Fetch = (p, i) => fetch(p, i
       return { now: (await r.json()).setlist, taken: r.ok };
     },
     deleteSetlist: async (id: string) => { await call(`/setlists/${id}`, { method: "DELETE" }); },
+    // a PDF, sent in pieces because the server takes only so much at once. `replace` makes it a new version of that score
+    addScore: async (file: Blob, title: string, folder: string, replace: string | null = null): Promise<{ id: string; edition: string }> => {
+      const upload = newId(), pieces = Math.ceil(file.size / PIECE);
+      for (let n = 0; n < pieces; n++)
+        await call(`/uploads/${upload}/${n}`, { method: "PUT", body: await file.slice(n * PIECE, (n + 1) * PIECE).arrayBuffer() });
+      return post("/scores", { upload, pieces, size: file.size, title, folder, replace });
+    },
+    moveScores: (ids: string[], folder: string) => inLots(ids, (some) => tell("/scores/move", { ids: some, folder })),
+    removeScores: (ids: string[]) => inLots(ids, (some) => tell("/scores/remove", { ids: some })),
+    restoreScores: (ids: string[]) => inLots(ids, (some) => tell("/scores/restore", { ids: some })),
+    renameScore: (id: string, title: string) => tell(`/scores/${id}/title`, { title }),
+    removedScores: async (): Promise<Pick<Score, "id" | "title" | "folder">[]> => (await json("/scores/removed")).scores,
+    membersAdd: (yes: boolean) => tell("/group", { members_add: yes }),
     send: async (marks: Mark[]): Promise<Record<string, string>> => (await post("/marks", { marks })).refused,
   };
 }

@@ -1,4 +1,5 @@
-"""Where a group's scores come from. This one reads a folder on this computer; drive.py reads one in Google Drive.
+"""Where a group's scores come from. This one reads a folder on this computer, drive.py reads one in Google Drive, and
+own.py keeps them itself.
 
 A library needs two methods. `group` is the group's record (store.get_group):
 
@@ -7,6 +8,12 @@ A library needs two methods. `group` is the group's record (store.get_group):
 
 If it can't find out, it raises LibraryError with a reason that members can read. It must never answer with a shorter
 list instead: tablets delete their copies of scores that are no longer listed.
+
+    can(group)              -> {"add": whether scores can be added here, "sort": whether they can be moved}
+
+One that can sort has move(group, ids, folder), rename(group, id, title), remove(group, ids), restore(group, ids) and
+removed(group). One that can add has keep_piece and add (own.py). A collection is a folder: its path is its name. The
+API bumps the group's version after any of these, which is how a list that is remembered is known to be out of date.
 """
 import hashlib
 import os
@@ -43,6 +50,10 @@ class FolderLibrary:
             return open(path, "rb"), found["edition"], found["size"]
         except OSError:
             return None
+
+    #on this computer, scores are added and sorted by adding and moving the files
+    def can(self, group):
+        return {"add": False, "sort": False}
 
     @staticmethod
     def _describe(s):

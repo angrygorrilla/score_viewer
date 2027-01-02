@@ -7,11 +7,16 @@ deploys them when their branches change (main to prod, dev to dev), so mostly th
     python3 deploy/deploy.py budget --amount 5     emails you if the project's bill gets near that much in a month
     python3 deploy/deploy.py status            each app's address, and whether it works
 
-    python3 deploy/deploy.py group --app prod --name "Our band" --folder "https://drive.google.com/drive/folders/..."
-                                               makes a group, and prints its invite link and codes
+    python3 deploy/deploy.py group --app prod --name "Our band"
+                                               makes a group, and prints its invite link and codes. The app keeps its
+                                               scores. Add --folder "https://drive.google.com/drive/folders/..." to have
+                                               them in a Google Drive folder instead
     python3 deploy/deploy.py groups --app prod       lists the groups
     python3 deploy/deploy.py new-codes --app prod --group ID      replaces a group's codes, if they have got out
     python3 deploy/deploy.py folder --app prod --group ID --folder "https://..."      moves a group to another folder
+    python3 deploy/deploy.py try-drive --app dev --group ID       checks that Google lets the app sort a group's folder
+    python3 deploy/deploy.py leave-drive --app prod --group ID    brings a group's scores out of Google Drive into the
+                                               app's own storage, marks and all. The files in Drive are left alone
 
     python3 deploy/deploy.py undo --app prod         goes back to the version before this one
     python3 deploy/deploy.py deploy --app dev        what GitHub runs: builds, checks, then switches over. Needs Docker
@@ -32,7 +37,7 @@ import urllib.request
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 APIS = ["run", "artifactregistry", "firestore", "secretmanager", "drive", "iam", "iamcredentials", "sts",
-        "cloudresourcemanager", "billingbudgets"]
+        "cloudresourcemanager", "billingbudgets", "storage"]
 REPOSITORY = "angrygorrilla/score_viewer"
 BRANCHES = {"prod": "main", "dev": "dev"}
 DATABASES = {"prod": "reader", "dev": "reader-dev"}  # not Band PDF Manager's database: these servers can't open that one
@@ -50,6 +55,7 @@ class Config:
         self.service = f"score-viewer{end}"
         self.database = database or DATABASES[app]
         self.images = f"reader{end}"
+        self.bucket = f"{project}-reader{end}-scores"  # for scores the app keeps itself. Names are shared by all of Google
         self.admin_key = f"reader-admin-key{end}"
         self.account = f"reader-api{end}@{project}.iam.gserviceaccount.com"
         self.deployer = f"reader-deployer{end}@{project}.iam.gserviceaccount.com"
@@ -138,6 +144,20 @@ def setup(c, r):
                "--data-file=-", *p], stdin=secrets.token_urlsafe(32).encode())
     r.run(["gcloud", "secrets", "add-iam-policy-binding", c.admin_key, "--member", f"serviceAccount:{c.account}",
            "--role", "roles/secretmanager.secretAccessor", "--format=none", *p])
+
+    print(f"\n--- {c.app}: a place for scores")
+    bucket = f"gs://{c.bucket}"
+    if not r.exists(["gcloud", "storage", "buckets", "describe", bucket, *p]):
+        r.run(["gcloud", "storage", "buckets", "create", bucket, f"--location={c.region}", "--uniform-bucket-level-access",
+               "--public-access-prevention", *p])
+    # pieces of scores that were never finished. Anything deleted can be had back for 30 days
+    tidy = in_file({"rule": [{"action": {"type": "Delete"}, "condition": {"age": 2, "matchesPrefix": ["uploads/"]}}]})
+    try:
+        r.run(["gcloud", "storage", "buckets", "update", bucket, f"--lifecycle-file={tidy}", "--soft-delete-duration=30d", *p])
+    finally:
+        os.remove(tidy)
+    r.run(["gcloud", "storage", "buckets", "add-iam-policy-binding", bucket, "--member", f"serviceAccount:{c.account}",
+           "--role", "roles/storage.objectUser", "--format=none", *p])
 
     print(f"\n--- {c.app}: a place for the app, and for its versions")
     if not r.exists(["gcloud", "artifacts", "repositories", "describe", c.images, f"--location={c.region}", *p]):
@@ -244,7 +264,8 @@ def deploy(c, r):
     r.run(["gcloud", "auth", "configure-docker", f"{c.region}-docker.pkg.dev", "--quiet"])
     r.run(["docker", "build", "--platform=linux/amd64", "-t", image, "."])
     r.run(["docker", "push", image])
-    settings = {"READER_PROJECT": c.project, "READER_DATABASE": c.database, "READER_ACCOUNT": c.account, "READER_LABEL": c.label}
+    settings = {"READER_PROJECT": c.project, "READER_DATABASE": c.database, "READER_ACCOUNT": c.account,
+                "READER_BUCKET": c.bucket, "READER_LABEL": c.label}
     r.run(["gcloud", "run", "deploy", c.service, f"--image={image}", f"--region={c.region}", f"--service-account={c.account}",
            "--cpu=1", "--memory=512Mi", "--concurrency=16", "--min-instances=0", "--max-instances=2", "--timeout=600", "--cpu-boost",
            "--set-env-vars=" + ",".join(f"{k}={v}" for k, v in settings.items()),
@@ -327,7 +348,7 @@ def show(url, g):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=["setup", "budget", "status", "group", "groups", "new-codes", "folder", "undo", "deploy"])
+    parser.add_argument("what", choices=["setup", "budget", "status", "group", "groups", "new-codes", "folder", "try-drive", "leave-drive", "undo", "deploy"])
     parser.add_argument("--app", choices=list(BRANCHES), help="which app. setup and status do both unless told")
     parser.add_argument("--project", default=PROJECT)
     parser.add_argument("--region", default="us-east1")
@@ -339,7 +360,7 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     r = Runner(args.dry_run)
-    need = {"setup": (), "status": (), "budget": ("amount",), "group": ("app", "name", "folder"), "new-codes": ("app", "group"),
+    need = {"setup": (), "status": (), "budget": ("amount",), "group": ("app", "name"), "try-drive": ("app", "group"), "leave-drive": ("app", "group"), "new-codes": ("app", "group"),
             "folder": ("app", "group", "folder")}.get(args.what, ("app",))
     missing = [f"--{n}" for n in need if not getattr(args, n)]
     if missing:
@@ -355,7 +376,7 @@ def main(argv=None):
         r.run(["gcloud", "services", "enable", *[f"{a}.googleapis.com" for a in APIS], "--project", args.project])
         for c in apps:
             setup(c, r)
-        print("\nAll set up. In Google Drive, share each app's folder of scores, as a Viewer, with its address:")
+        print("\nAll set up. If a group's scores are in Google Drive, share that folder, as an Editor, with the app's address:")
         for c in apps:
             print(f"  {c.app:5} {c.account}")
     elif args.what == "budget":
@@ -371,7 +392,25 @@ def main(argv=None):
             show(url, g)
         print("" if found["groups"] else "There are no groups yet.")
     elif args.what == "group":
-        show(*ask(c, r, body={"name": args.name, "folder": args.folder}))
+        show(*ask(c, r, body={"name": args.name, **({"folder": args.folder} if args.folder else {})}))
+        if not args.folder:
+            print("\nNo scores yet. Join with the leader code, then press Add scores in the app.")
+    elif args.what == "try-drive":
+        _, found = ask(c, r, f"/{args.group}/try-drive", {})
+        for step in found["steps"]:
+            print(f"  {'ok  ' if step['ok'] else 'NO  '} {step['what']}" + (f"\n       {step['why']}" if step["why"] else ""))
+        if not all(step["ok"] for step in found["steps"]):
+            sys.exit("\nScores in this folder can't be sorted in the app yet: " + next(s["why"] for s in found["steps"] if not s["ok"]))
+        print("\nGoogle allows all of it, so scores can be sorted in the app.")
+    elif args.what == "leave-drive":
+        left = None
+        while left != 0:
+            before, left = left, ask(c, r, f"/{args.group}/leave-drive", {})[1]["left"]
+            if left:
+                print(f"  {left} left to copy")
+            if left and left == before:
+                sys.exit("It stopped getting anywhere. Try again later; what has been copied is kept.")
+        print("\nThis group keeps its own scores now, with the same marks. Its files in Google Drive haven't been touched.")
     elif args.what == "new-codes":
         show(*ask(c, r, f"/{args.group}", {"new_codes": True}))
         print("\nThe old codes no longer work. Everyone who has joined stays in.")

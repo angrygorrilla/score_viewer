@@ -5,7 +5,9 @@ import type { Learned } from "../core/keys";
 import type { PageSettings } from "../core/pages";
 import { copyOf, newSet, type Item, type Setlist } from "../core/setlists";
 import { openDb, saveMarks, type Db, type Score } from "./db";
-import { ApiError, isOffline, makeApi, pull, push, pushSetlists, takeSetlists, type Api, type Group, type Rest } from "./sync";
+import { ApiError, isOffline, makeApi, pull, push, pushSetlists, takeSetlists, type Api, type Can, type Group, type Rest } from "./sync";
+
+const CANT: Can = { add: false, sort: false };
 
 export interface Settings extends PageSettings {
   trim: boolean;
@@ -16,10 +18,11 @@ export interface Settings extends PageSettings {
   hiddenPeople: string[];
   hideGenerated: boolean;
   hiddenMarks: string[];
+  collection: string | null; // the one the list of scores shows, or null for all of them
 }
 const DEFAULTS: Settings = {
   layout: "auto", cover: false, turnByOne: false, trim: true, learned: { next: null, back: null },
-  fingerDraws: true, penSeen: false, newMarks: "unsorted", hiddenPeople: [], hideGenerated: false, hiddenMarks: [],
+  fingerDraws: true, penSeen: false, newMarks: "unsorted", hiddenPeople: [], hideGenerated: false, hiddenMarks: [], collection: null,
 };
 
 export interface Status { toSort: number; fresh: number }
@@ -88,6 +91,8 @@ export class Session {
   nameOf(author: string) {
     return author === this.me ? "You" : this.group?.members.find((m) => m.id === author)?.name ?? "Someone who has left";
   }
+  // what this person may do with the group's scores. All of it needs the server
+  get can(): Can { return (this.connection === "on" && this.group?.can) || CANT; }
   canShare(score: Score) { return score.from === "group" && this.group !== null; }
 
   // ---- the group ----
@@ -250,6 +255,54 @@ export class Session {
     this.scores = this.scores.filter((s) => s.id !== id);
     this.changed();
   }
+
+  // ---- the group's scores, for those who may change them (can) ----
+
+  // Does something on the server, then fetches the list as it is after that
+  private async onServer<T>(what: Promise<T>): Promise<T> {
+    try { return await what; } catch (e) {
+      throw isOffline(e) ? new Error("The group's server can't be reached. Nothing was changed.") : e;
+    } finally { await this.running; await this.sync(); } // one that was already on its way may be from before this
+  }
+
+  // Put a PDF in the group, or a new version of one that is there. It is kept here too, since it is here already
+  async addToGroup(file: Blob, title: string, folder: string, replace: string | null = null): Promise<string> {
+    return this.onServer((async () => {
+      const data = await file.arrayBuffer(), { id, edition } = await this.api.addScore(file, title, folder, replace);
+      await this.running; // it may have asked for the list before this score was in it, and would take it out again
+      const had = this.scores.find((s) => s.id === id);
+      const score: Score = { part: null, seenAt: Date.now(), ...(had ?? { title, folder }), id, edition, size: file.size, from: "group", heldEdition: edition };
+      const tx = this.db.transaction(["scores", "files"], "readwrite");
+      void tx.objectStore("files").put({ id, edition, data });
+      void tx.objectStore("scores").put(score);
+      await tx.done;
+      this.scores = [...this.scores.filter((s) => s.id !== id), score];
+      return id;
+    })());
+  }
+
+  // A score that was only on this device, with the marks on it. They go to be sorted, since until now there was nobody
+  // to share them with
+  async giveToGroup(id: string, folder: string) {
+    const score = this.scores.find((s) => s.id === id)!;
+    const given = await this.addToGroup(new Blob([await this.file(id)]), score.title, folder);
+    const edition = this.scores.find((s) => s.id === given)!.edition;
+    await saveMarks(this.db, (await this.marksOn(id)).filter((m) => !m.deleted).map((m) => ({
+      ...m, id: newId(), score: given, edition, author: this.me, visibility: "unsorted" as const, rev: 1, dirty: false,
+    })));
+    for (const set of this.sets) if (set.kind === "mine" && set.items.some((i) => i.score === id))
+      await this.saveSet({ ...set, items: set.items.map((i) => (i.score === id ? { ...i, score: given } : i)) });
+    await this.removeFromDevice(id);
+    await this.count();
+    this.changed();
+  }
+
+  moveScores(ids: string[], folder: string) { return this.onServer(this.api.moveScores(ids, folder)); }
+  removeScores(ids: string[]) { return this.onServer(this.api.removeScores(ids)); }
+  restoreScores(ids: string[]) { return this.onServer(this.api.restoreScores(ids)); }
+  renameScore(id: string, title: string) { return this.onServer(this.api.renameScore(id, title)); }
+  removedScores() { return this.api.removedScores(); }
+  membersAdd(yes: boolean) { return this.onServer(this.api.membersAdd(yes)); }
 
   // ---- setlists ----
   private async listSets() { this.showSets(await this.db.getAll("setlists")); }

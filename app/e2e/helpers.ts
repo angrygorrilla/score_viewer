@@ -7,6 +7,8 @@ export const ink = (p: Page) => p.locator(".sheet .ink .mark, .sheet .highlights
 const contexts: BrowserContext[] = [];
 let group = "";
 test.beforeEach(() => { group = `T${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase(); });
+// for a test whose group starts with no scores, and keeps its own
+export const ownScores = () => { group = `OWN${group}`; };
 test.afterEach(async () => { for (const c of contexts.splice(0)) await c.close(); });
 
 export async function visit(browser: Browser, options: BrowserContextOptions = {}) {

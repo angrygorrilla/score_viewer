@@ -4,6 +4,7 @@ import type { Score } from "../data/db";
 import { Pdf } from "../data/pdf";
 import { song } from "../core/setlists";
 import type { Session } from "../data/session";
+import { AddScores, CollectionBar, DEVICE, Organizer, readable, top, UNSORTED, useCollection } from "./Collections";
 import { Icon } from "./icons";
 
 export const openScore = (id: string) => { location.hash = `#/score/${id}`; };
@@ -16,17 +17,26 @@ export const AppLabel = () => LABEL ? <span className="app-label">{LABEL}</span>
 export function Library({ session, onSort }: { session: Session; onSort: (s: Score) => void }) {
   const [find, setFind] = useState("");
   const [group, setGroup] = useState(false);
-  const pdfs = useRef<HTMLInputElement>(null), chords = useRef<HTMLInputElement>(null);
+  const pdfs = useRef<HTMLInputElement>(null), chords = useRef<HTMLInputElement>(null), adds = useRef<HTMLInputElement>(null);
+  const [adding, setAdding] = useState<{ files: File[]; device: Score | null } | null>(null);
+  const [picked, setPicked] = useState<Set<string> | null>(null); // null: not organizing
+  const { chosen } = useCollection(session);
+  const can = session.can, organizing = can.sort && picked !== null;
   const folders = useMemo(() => {
     const words = plain(find).split(/\s+/).filter(Boolean);
     const made = new Map<string, Score[]>();
     for (const s of [...session.scores].sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }))) {
       if (!words.every((w) => plain(`${s.title} ${s.folder} ${s.part ?? ""}`).includes(w))) continue;
-      const name = s.from === "device" ? "On this device only" : s.folder || "Scores";
+      if (chosen !== null && !words.length && top(s) !== chosen) continue; // a search looks everywhere
+      const name = s.from === "device" ? DEVICE : s.folder || UNSORTED;
       made.set(name, [...(made.get(name) ?? []), s]);
     }
     return [...made].sort(([a], [b]) => a.localeCompare(b));
-  }, [session.scores, find]);
+  }, [session.scores, find, chosen]);
+  const headed = folders.some(([name]) => name !== UNSORTED);
+  const heading = (name: string) => (name === DEVICE ? "On this device only" : name === UNSORTED ? (headed || chosen ? "Unsorted" : "Scores") : readable(name));
+  const shown = folders.flatMap(([, scores]) => scores.filter((s) => s.from === "group").map((s) => s.id));
+  const toggle = (id: string) => setPicked((had) => { const next = new Set(had); if (!next.delete(id)) next.add(id); return next; });
   const missing = session.scores.filter((s) => s.from === "group" && s.heldEdition !== s.edition).length;
 
   const addPdfs = async (files: FileList | null) => {
@@ -67,45 +77,62 @@ export function Library({ session, onSort }: { session: Session; onSort: (s: Sco
             <small className={`whose ${s.kind}`}>{s.kind === "linked" ? `From ${s.source}` : s.kind === "group" ? "The group's" : session.group ? "Just yours" : ""}</small></li>
         ))}</ul> : <p className="hint">Put scores in the order you'll play them, and turn straight from one to the next.</p>}
       </section>}
+      <CollectionBar session={session} />
       <div className="finder">
         <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a score" aria-label="Find a score" />
-        <button type="button" className="labelled" onClick={() => pdfs.current!.click()}><Icon name="plus" />Open a PDF</button>
-        <button type="button" className="labelled" onClick={() => chords.current!.click()}><Icon name="chordfile" />Add chord files</button>
-        {missing > 0 && <button type="button" className="labelled" disabled={session.downloading !== null} onClick={() => void session.downloadAll()}><Icon name="download" />
+        {can.add && !organizing && <button type="button" className="labelled" disabled={adding !== null} onClick={() => adds.current!.click()}><Icon name="plus" />Add scores</button>}
+        {can.sort && !organizing && shown.length > 0 && <button type="button" className="labelled" onClick={() => setPicked(new Set())}><Icon name="list" />Organize</button>}
+        {!organizing && <button type="button" className="labelled" onClick={() => pdfs.current!.click()}><Icon name="file" />Open a PDF</button>}
+        {!organizing && <button type="button" className="labelled" onClick={() => chords.current!.click()}><Icon name="chordfile" />Add chord files</button>}
+        {missing > 0 && !organizing && <button type="button" className="labelled" disabled={session.downloading !== null} onClick={() => void session.downloadAll()}><Icon name="download" />
           {session.downloading ? `Downloading ${session.downloading.done} of ${session.downloading.of}` : `Download ${missing === 1 ? "1 score" : `all ${missing}`} for offline`}</button>}
-        <input ref={pdfs} type="file" accept="application/pdf,.pdf" multiple hidden onChange={(e) => { void addPdfs(e.target.files); e.target.value = ""; }} />
+        <input ref={adds} type="file" aria-label="PDFs to add to the group" accept="application/pdf,.pdf" multiple hidden onChange={(e) => { if (e.target.files?.length) setAdding({ files: [...e.target.files], device: null }); e.target.value = ""; }} />
+        <input ref={pdfs} type="file" aria-label="PDFs to open" accept="application/pdf,.pdf" multiple hidden onChange={(e) => { void addPdfs(e.target.files); e.target.value = ""; }} />
         <input ref={chords} type="file" accept="application/json,.json" multiple hidden onChange={(e) => { void addChords(e.target.files); e.target.value = ""; }} />
       </div>
-      {!folders.length && <p className="empty-list">{find ? `No score matches “${find}”.` : session.group ? "The group's folder has no PDFs in it yet." : "Open a PDF to start playing from it and marking it."}</p>}
+      {adding && <AddScores key={adding.device?.id ?? adding.files.map((f) => f.name).join()} session={session} {...adding} onDone={() => setAdding(null)} />}
+      {!folders.length && <p className="empty-list">{find ? `No score matches “${find}”.` : can.add ? "There are no scores yet. Press Add scores to put in the first ones." : session.group ? "The group has no scores yet." : "Open a PDF to start playing from it and marking it."}</p>}
       {folders.map(([name, scores]) => (
         <section key={name}>
-          <h2>{name}{scores.length > 1 && <button type="button" className="quiet labelled" aria-label={`Make a setlist from ${name}`} onClick={() => void makeSet(name, scores)}><Icon name="list" />Make a setlist</button>}</h2>
+          <h2>{heading(name)}{scores.length > 1 && !organizing && <button type="button" className="quiet labelled" aria-label={`Make a setlist from ${heading(name)}`} onClick={() => void makeSet(name === DEVICE || name === UNSORTED ? "New setlist" : name, scores)}><Icon name="list" />Make a setlist</button>}</h2>
           <ul>{scores.map((s) => {
             const st = session.status[s.id];
+            if (organizing && s.from === "group") return (
+              <li key={s.id}><label className="pick"><input type="checkbox" checked={picked.has(s.id)} onChange={() => toggle(s.id)} /><span className="title">{s.title}</span></label></li>
+            );
             return (
               <li key={s.id}>
                 <a href={`#/score/${s.id}`}><span className="title">{s.title}</span>{s.part && <span className="part">{s.part}</span>}</a>
                 {st?.fresh > 0 && <span className="fresh">{st.fresh} new {st.fresh === 1 ? "mark" : "marks"}</span>}
                 {st?.toSort > 0 && session.canShare(s) && <button type="button" className="to-sort" onClick={() => onSort(s)}>Sort {st.toSort} {st.toSort === 1 ? "mark" : "marks"}</button>}
                 {s.from === "group" ? <span className="held" title={s.heldEdition === s.edition ? "On this device" : "Not downloaded"}>{s.heldEdition === s.edition ? "Offline" : ""}</span>
-                  : <button type="button" className="quiet" aria-label={`Remove ${s.title} from this device`} title="Remove from this device"
-                    onClick={() => { if (confirm(`Remove “${s.title}” and your marks on it from this device?`)) void session.removeFromDevice(s.id); }}><Icon name="trash" /></button>}
+                  : <>{can.add && <button type="button" className="quiet" disabled={adding !== null} onClick={() => { setAdding({ files: [], device: s }); scrollTo(0, 0); }}>Give to the group</button>}
+                  <button type="button" className="quiet" aria-label={`Remove ${s.title} from this device`} title="Remove from this device"
+                    onClick={() => { if (confirm(`Remove “${s.title}” and your marks on it from this device?`)) void session.removeFromDevice(s.id); }}><Icon name="trash" /></button></>}
               </li>
             );
           })}</ul>
         </section>
       ))}
+      {organizing && <Organizer session={session} picked={picked} shown={shown} pick={(ids) => setPicked(new Set(ids))} onDone={() => setPicked(null)} />}
     </main>
   );
 }
 
 function GroupPanel({ session }: { session: Session }) {
   const g = session.group!;
+  const [wanted, setWanted] = useState<boolean | null>(null); // what was just ticked, until the server has it
+  const letAdd = (yes: boolean) => {
+    setWanted(yes);
+    void session.membersAdd(yes).catch((x: Error) => session.say(x.message)).then(() => setWanted(null));
+  };
   return (
     <div className="group-panel">
       <ul>{g.members.map((m) => <li key={m.id}>{m.name}{m.id === g.me && " (you)"}{m.role === "leader" && <small>leader</small>}</li>)}</ul>
       {g.join_code && <p>To add someone, have them open <b>{location.origin}{location.pathname}</b> and type the code <b className="code">{g.join_code}</b></p>}
       {g.join_code && <Invite link={`${location.origin}${location.pathname}#join=${g.join_code}`} />}
+      {session.isLeader && session.can.add && <label className="tick"><input type="checkbox" checked={wanted ?? g.members_add ?? false} onChange={(e) => letAdd(e.target.checked)} />
+        Everyone can add scores. Otherwise only the leader can</label>}
       <button type="button" onClick={() => { if (confirm("Leave the group on this device? Its scores go from this device, and so do your private marks on them. Marks you shared stay with the group.")) void session.leave(); }}>Leave the group on this device</button>
     </div>
   );

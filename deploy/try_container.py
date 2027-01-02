@@ -37,7 +37,8 @@ name = "score-viewer-try"
 subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 subprocess.run(["docker", "run", "-d", "--name", name, "--network=host", "--memory=512m", "-e", "PORT=8099",
                 "-e", "FIRESTORE_EMULATOR_HOST=127.0.0.1:8086", "-e", "READER_PROJECT=demo-score-viewer", "-e", "READER_DATABASE=reader",
-                "-e", "READER_ADMIN_KEY=sesame", "-e", "READER_ACCOUNT=reader@example.com", "-e", "READER_LABEL=dev", sys.argv[1]], check=True)
+                "-e", "READER_ADMIN_KEY=sesame", "-e", "READER_ACCOUNT=reader@example.com", "-e", "READER_LABEL=dev",
+                "-e", "READER_BUCKET=try-scores", "-e", "STORAGE_EMULATOR_HOST=http://127.0.0.1:4443", sys.argv[1]], check=True)
 try:
     for _ in range(60):
         try:
@@ -57,6 +58,17 @@ try:
     check("the database answers", json.loads(get("/api/admin/groups", X_Admin_Key="sesame")[1]) == {"groups": []})
     status, answer, _ = get("/api/admin/groups", {"name": "Band", "folder": "some-folder-id-123"}, X_Admin_Key="sesame")
     check("a folder it can't see is explained", status == 400 and "Share the folder with reader@example.com" in answer)
+    bucket = urllib.request.Request("http://127.0.0.1:4443/storage/v1/b", b'{"name": "try-scores"}', {"Content-Type": "application/json"})
+    urllib.request.urlopen(bucket, timeout=30).close()
+    group = json.loads(get("/api/admin/groups", {"name": "Band"}, X_Admin_Key="sesame")[1])
+    me = {"Authorization": "Bearer " + json.loads(get("/api/join", {"code": group["leader_code"], "name": "Lee"})[1])["token"]}
+    pdf, pieces = b"%PDF-1.7 " + os.urandom(9 * 1024 * 1024), 8 * 1024 * 1024
+    for n in range(2):
+        piece = urllib.request.Request(f"{AT}/api/uploads/up/{n}", pdf[n * pieces:(n + 1) * pieces], me, method="PUT")
+        urllib.request.urlopen(piece, timeout=60).close()
+    made = json.loads(get("/api/scores", {"upload": "up", "pieces": 2, "size": len(pdf), "title": "Reel", "folder": "Reels"}, **me)[1])
+    with urllib.request.urlopen(urllib.request.Request(f"{AT}/api/scores/{made['id']}/file", headers=me), timeout=60) as answer:
+        check("a score that is added comes back the same", answer.read() == pdf)
     who = subprocess.run(["docker", "exec", name, "python", "-c", "import os; print(os.getuid())"], capture_output=True, text=True).stdout.strip()
     check("it doesn't run as root", who not in ("", "0"))
     check("the check before a release passes it", deploy.trouble(AT) is None)
