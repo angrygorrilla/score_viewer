@@ -2,11 +2,16 @@
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import type { Score } from "../data/db";
 import { Pdf } from "../data/pdf";
+import { song } from "../core/setlists";
 import type { Session } from "../data/session";
 import { Icon } from "./icons";
 
 export const openScore = (id: string) => { location.hash = `#/score/${id}`; };
-const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+export const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+// "dev" on the copy for trying changes out, where the server adds it to the page's title. Nothing on the real one
+const LABEL = /\((.+)\)$/.exec(document.title)?.[1];
+export const AppLabel = () => LABEL ? <span className="app-label">{LABEL}</span> : null;
 
 export function Library({ session, onSort }: { session: Session; onSort: (s: Score) => void }) {
   const [find, setFind] = useState("");
@@ -29,6 +34,11 @@ export function Library({ session, onSort }: { session: Session; onSort: (s: Sco
     const added = await session.addFromDevice([...files]);
     if (added.length === 1) openScore(added[0].id);
   };
+  // a new one starts as just this person's; its own screen says who it is for
+  const makeSet = async (name = "New setlist", scores: Score[] = []) => {
+    const set = await session.makeSet(name.split("/").pop()!.slice(0, 80), "mine", scores.map((s) => song(s.id)));
+    location.hash = `#/set/${set.id}`;
+  };
   const addChords = async (files: FileList | null) => {
     if (!files?.length) return;
     session.say("Adding chords…");
@@ -43,12 +53,20 @@ export function Library({ session, onSort }: { session: Session; onSort: (s: Sco
   return (
     <main className="library">
       <header>
-        <h1>{session.group?.name ?? "Scores"}</h1>
+        <h1>{session.group?.name ?? "Scores"} <AppLabel /></h1>
         {session.group && <button type="button" className="labelled" aria-expanded={group} onClick={() => setGroup(!group)}><Icon name="people" />{session.group.members.length} {session.group.members.length === 1 ? "member" : "members"}{session.connection === "offline" && ", offline"}</button>}
       </header>
       {group && session.group && <GroupPanel session={session} />}
       {session.connection === "left" && <p className="alert">This device isn't in the group any more, so marks aren't being shared. Leave the group here, then join again with its code.</p>}
+      {session.problem && session.connection === "on" && <p className="alert">{session.problem} Scores already on this device still open.</p>}
       {session.notice && <p className="alert" role="status">{session.notice}<button type="button" aria-label="Close" onClick={() => session.say(null)}><Icon name="close" /></button></p>}
+      {!find && <section className="sets">
+        <h2>Setlists<button type="button" className="labelled" onClick={() => void makeSet()}><Icon name="plus" />New setlist</button></h2>
+        {session.sets.length ? <ul>{session.sets.map((s) => (
+          <li key={s.id}><a href={`#/set/${s.id}`}><span className="title">{s.name}</span></a><small>{s.items.filter((i) => i.score).length} {s.items.filter((i) => i.score).length === 1 ? "song" : "songs"}</small>
+            <small className={`whose ${s.kind}`}>{s.kind === "linked" ? `From ${s.source}` : s.kind === "group" ? "The group's" : session.group ? "Just yours" : ""}</small></li>
+        ))}</ul> : <p className="hint">Put scores in the order you'll play them, and turn straight from one to the next.</p>}
+      </section>}
       <div className="finder">
         <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a score" aria-label="Find a score" />
         <button type="button" className="labelled" onClick={() => pdfs.current!.click()}><Icon name="plus" />Open a PDF</button>
@@ -61,7 +79,7 @@ export function Library({ session, onSort }: { session: Session; onSort: (s: Sco
       {!folders.length && <p className="empty-list">{find ? `No score matches “${find}”.` : session.group ? "The group's folder has no PDFs in it yet." : "Open a PDF to start playing from it and marking it."}</p>}
       {folders.map(([name, scores]) => (
         <section key={name}>
-          <h2>{name}</h2>
+          <h2>{name}{scores.length > 1 && <button type="button" className="quiet labelled" aria-label={`Make a setlist from ${name}`} onClick={() => void makeSet(name, scores)}><Icon name="list" />Make a setlist</button>}</h2>
           <ul>{scores.map((s) => {
             const st = session.status[s.id];
             return (
@@ -87,9 +105,20 @@ function GroupPanel({ session }: { session: Session }) {
     <div className="group-panel">
       <ul>{g.members.map((m) => <li key={m.id}>{m.name}{m.id === g.me && " (you)"}{m.role === "leader" && <small>leader</small>}</li>)}</ul>
       {g.join_code && <p>To add someone, have them open <b>{location.origin}{location.pathname}</b> and type the code <b className="code">{g.join_code}</b></p>}
+      {g.join_code && <Invite link={`${location.origin}${location.pathname}#join=${g.join_code}`} />}
       <button type="button" onClick={() => { if (confirm("Leave the group on this device? Its scores go from this device, and so do your private marks on them. Marks you shared stay with the group.")) void session.leave(); }}>Leave the group on this device</button>
     </div>
   );
+}
+
+// A link that fills in the code. The part after # is never sent to the server or kept in its logs
+function Invite({ link }: { link: string }) {
+  const [copied, setCopied] = useState<boolean | null>(null); // null: not tried. false: this browser won't copy
+  const copy = () => void (navigator.clipboard?.writeText(link) ?? Promise.reject()).then(() => setCopied(true), () => setCopied(false));
+  return <>
+    <button type="button" className="labelled" onClick={copy}><Icon name="copy" />{copied ? "Invite link copied" : "Copy an invite link"}</button>
+    {copied === false && <p>Copy this link: <b className="link">{link}</b></p>}
+  </>;
 }
 
 export function Join({ session, onSkip }: { session: Session; onSkip: () => void }) {
@@ -102,7 +131,7 @@ export function Join({ session, onSkip }: { session: Session; onSkip: () => void
   };
   return (
     <main className="join">
-      <h1>Join your group</h1>
+      <h1>Join your group <AppLabel /></h1>
       <p>You'll get the group's scores, and the marks people share on them.</p>
       <form onSubmit={(e) => void submit(e)}>
         <label>Your name<input value={name} onChange={(e) => setName(e.target.value)} required maxLength={40} autoComplete="name" autoFocus /></label>

@@ -1,15 +1,22 @@
-"""Where a group's scores come from. This one reads a folder on this computer.
+"""Where a group's scores come from. This one reads a folder on this computer; drive.py reads one in Google Drive.
 
-Band PDF Manager would supply another, reading the librarian's Google Drive. A library needs two methods:
+A library needs two methods. `group` is the group's record (store.get_group):
 
-    scores(group_id)           -> [{"id", "title", "folder", "part", "edition", "size"}]
-    open(group_id, score_id)   -> (a file open for reading, its edition), or None
+    scores(group)           -> [{"id", "title", "folder", "part", "edition", "size"}]
+    open(group, score_id)   -> (a file open for reading, its edition, its size), or None if the group has no such score
+
+If it can't find out, it raises LibraryError with a reason that members can read. It must never answer with a shorter
+list instead: tablets delete their copies of scores that are no longer listed.
 """
 import hashlib
 import os
 import secrets
 import threading
 import time
+
+
+class LibraryError(Exception):
+    pass
 
 
 class FolderLibrary:
@@ -20,21 +27,20 @@ class FolderLibrary:
         self._lock = threading.Lock()
         self._looked = {}
 
-    def scores(self, group_id):
-        self._look(group_id)
-        return sorted((self._describe(s) for s in self.store.scores(group_id)),
-                      key=lambda s: (s["folder"].lower(), s["title"].lower()))
+    def scores(self, group):
+        self._look(group["id"])
+        return in_order(self._describe(s) for s in self.store.scores(group["id"]))
 
-    def open(self, group_id, score_id):
-        self._look(group_id)
-        found = next((s for s in self.store.scores(group_id) if s["id"] == score_id), None)
+    def open(self, group, score_id):
+        self._look(group["id"])
+        found = next((s for s in self.store.scores(group["id"]) if s["id"] == score_id), None)
         if not found:
             return None
         path = os.path.realpath(os.path.join(self.root, *found["path"].split("/")))
         if os.path.commonpath([path, self.root]) != self.root:
             return None
         try:
-            return open(path, "rb"), found["edition"]
+            return open(path, "rb"), found["edition"], found["size"]
         except OSError:
             return None
 
@@ -45,6 +51,9 @@ class FolderLibrary:
                 "edition": s["edition"], "size": s["size"]}
 
     def _look(self, group_id):
+        # a drive that isn't plugged in looks like an empty folder
+        if not os.path.isdir(self.root):
+            raise LibraryError("The group's folder of scores can't be found on the server's computer.")
         with self._lock:
             if time.monotonic() - self._looked.get(group_id, -1e9) > self.LOOK_AGAIN_AFTER:
                 self.refresh(group_id)
@@ -79,12 +88,18 @@ class FolderLibrary:
         self.store.save_scores(group_id, found)
 
     def _pdfs(self):
-        for folder, folders, files in os.walk(self.root):
+        def unreadable(error):
+            raise LibraryError(f"Part of the group's folder can't be read: {os.path.basename(error.filename or '')}")
+        for folder, folders, files in os.walk(self.root, onerror=unreadable):
             folders[:] = sorted(f for f in folders if not f.startswith((".", "_")))
             for name in sorted(files):
                 if name.lower().endswith(".pdf") and not name.startswith("."):
                     full = os.path.join(folder, name)
                     yield os.path.relpath(full, self.root).replace(os.sep, "/"), full
+
+
+def in_order(scores):
+    return sorted(scores, key=lambda s: (s["folder"].lower(), s["title"].lower()))
 
 
 def _hash_file(path):

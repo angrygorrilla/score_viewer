@@ -1,0 +1,14 @@
+# Only what the image needs goes into the build, so that no score, database or key ever can
+*
+!app/package.json
+!app/package-lock.json
+!app/index.html
+!app/tsconfig.json
+!app/vite.config.ts
+!app/public/
+!app/src/
+!server/requirements.txt
+!server/requirements-hosted.txt
+!server/score_server/*.py
+**/__pycache__
+**/*.test.ts

@@ -7,8 +7,9 @@ import type { Session } from "../data/session";
 import { Icon } from "./icons";
 import { PageView } from "./PageView";
 
-export function Review({ session, score, pdf, marks: given, onDone }: {
-  session: Session; score: Score; pdf: Pdf; marks: LocalMark[]; onDone: () => void;
+export function Review({ session, score, pdf, marks: given, at, of, onDone, onStop }: {
+  session: Session; score: Score; pdf: Pdf; marks: LocalMark[];
+  at: number; of: number; onDone: () => void; onStop: () => void; // which of several scores this is, to go on to the next, and to stop altogether
 }) {
   const [marks, setMarks] = useState(given);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
@@ -23,10 +24,10 @@ export function Review({ session, score, pdf, marks: given, onDone }: {
     return () => seen.disconnect();
   }, []);
   // nothing leaves the screen until this is finished, so a slip can be undone without the group seeing it
-  const finish = async () => {
+  const finish = async (then = onDone) => {
     const before = new Map(given.map((m) => [m.id, m]));
     await session.save(marks.filter((m) => before.get(m.id) !== m));
-    onDone();
+    then();
   };
   const left = unsorted.length, sorted = past.length > 0;
   const done = useRef(finish);
@@ -47,9 +48,10 @@ export function Review({ session, score, pdf, marks: given, onDone }: {
     <div className="review">
       <header className="bar">
         <h1>Who should see your marks?</h1>
-        <span className="where">{score.title}</span>
+        <span className="where">{score.title}{of > 1 && `, ${at + 1} of ${of}`}</span>
+        {left > 0 && at + 1 < of && <button type="button" className="labelled" onClick={() => void finish()}>Next score</button>}
         {past.length > 0 && <button type="button" aria-label="Undo" title="Undo" onClick={() => { setMarks(past.at(-1)!); setPast(past.slice(0, -1)); }}><Icon name="undo" /></button>}
-        <button type="button" className="labelled" onClick={() => void finish()}>{left ? "Decide the rest later" : "Done"}</button>
+        <button type="button" className="labelled" onClick={() => void finish(left ? onStop : onDone)}>{left ? "Decide the rest later" : "Done"}</button>
       </header>
       <div className="sorting" ref={list}>
         {width > 0 && pages.map((p) => <SortPage key={p} pdf={pdf} page={p} width={width} marks={marks.filter((m) => !m.deleted && m.page === p)} unsorted={unsorted.filter((m) => m.page === p)} chosen={chosen} onChoose={setChosen} />)}

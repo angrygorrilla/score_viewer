@@ -21,6 +21,9 @@ const PATHS: Record<string, ReactNode> = {
   copy: <><path d="M8 8h11v12H8z" /><path d="M5 16V4h11" /></>,
   file: <path d="M6 3h8l4 4v14H6V3Zm8 0v4h4" />,
   download: <path d="M12 4v11M7 10.5l5 5 5-5M5 20h14" />,
+  play: <path d="M7 4.5v15l12-7.5-12-7.5Z" />,
+  drag: <path d="M5 9h14M5 15h14" />,
+  list: <path d="M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5" />,
   chordfile: <path d="M4 20h16M4 16h16M7 4v8M7 12a2 2 0 1 1-2-2M17 3v8M17 11a2 2 0 1 1-2-2M7 4l10-1" />,
 };
 

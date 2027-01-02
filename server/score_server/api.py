@@ -1,22 +1,31 @@
 """The group's API, as a Flask blueprint so that another app can take it in.
 
-It is given three things, and knows nothing else about its surroundings:
+It is given these, and knows nothing else about its surroundings:
 
-    store       keeps members and marks (store.py)
-    library     the group's scores (library.py)
-    who()       the member making this request, {"id", "group_id", "name", "role"}, or None
+    store           keeps members, marks and setlists (store.py)
+    library         the group's scores (library.py)
+    who()           the member making this request, {"id", "group_id", "name", "role"}, or None
+    linked(member)  optional: setlists made somewhere else, such as the concerts in Band PDF Manager, as this member
+                    should see them: [{"id", "name", "source", "items": [{"id", "score", "note"}]}]. A piece that
+                    has no part for this member has score None and says so in its note
 """
+import hashlib
+import json
 import math
 import re
 from functools import wraps
 
-from flask import Blueprint, g, jsonify, request, send_file
+from flask import Blueprint, Response, g, jsonify, request
+
+from .library import LibraryError
+from .rules import LEADER
 
 MAX_BATCH = 500
 MAX_POINTS = 20000
 MAX_TEXT = 500
+MAX_ITEMS = 300
 MAX_REV = 10**9
-ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
 PLACED = {"text": "text", "chord": "text", "stamp": "stamp"}  # type -> the field that says what it shows
 
@@ -74,7 +83,22 @@ def check_mark(m):
                                      "edition", "created", "origin", "bar")}, "content": content}, None
 
 
-def group_blueprint(store, library, who):
+def check_items(items):
+    """A setlist's items with only the fields we know, or None if they aren't right."""
+    if not isinstance(items, list) or len(items) > MAX_ITEMS:
+        return None
+    made = []
+    for i in items:
+        if not isinstance(i, dict) or not isinstance(i.get("id"), str) or not ID.fullmatch(i["id"]) \
+                or not isinstance(i.get("note"), str) or len(i["note"]) > MAX_TEXT \
+                or not (i.get("score") is None or isinstance(i["score"], str) and ID.fullmatch(i["score"])) \
+                or not all(i.get(k) is None or _whole(i[k], 1, 100000) for k in ("from", "to")):
+            return None
+        made.append({k: i.get(k) for k in ("id", "score", "note", "from", "to")})
+    return made
+
+
+def group_blueprint(store, library, who, linked=None):
     bp = Blueprint("group", __name__)
 
     def member_only(f):
@@ -91,39 +115,53 @@ def group_blueprint(store, library, who):
     def hello():
         return jsonify({"login": "code"})
 
-    @bp.get("/group")
-    @member_only
-    def group():
-        found = store.get_group(g.member["group_id"])
-        answer = {"id": found["id"], "name": found["name"], "plan": found["plan"], "me": g.member["id"],
-                  "role": g.member["role"], "members": store.members(found["id"])}
-        if g.member["role"] == "leader":
-            answer["join_code"] = found["join_code"]
-        return jsonify(answer)
+    def linked_lists():
+        return [{**{k: s[k] for k in ("id", "name", "source")}, "items": [{"from": None, "to": None, **i} for i in s["items"]]}
+                for s in (linked(g.member) if linked else [])]
 
-    @bp.get("/scores")
+    #everything a device needs to keep up, in one request, because every device asks every few seconds.
+    #    marks   the changes to marks after the number `marks`, oldest first. `next` is the number to give next time,
+    #            and `more` means to ask again at once
+    #    rest    the group, its scores and its setlists, or null if nothing in them has changed since `tag`. `scores` in
+    #            it is null, with a `problem`, when the list can't be had just now: the device keeps what it has
+    @bp.get("/sync")
     @member_only
-    def scores():
-        return jsonify({"scores": library.scores(g.member["group_id"])})
+    def sync():
+        group = store.get_group(g.member["group_id"])
+        since = request.args.get("marks", 0, type=int)
+        # a number from the future means the server's data was restored from a backup: begin again
+        since = since if 0 <= since <= group["seq"] else 0
+        marks, seq, more = ([], since, False) if since == group["seq"] else store.marks_since(group["id"], since)
+        try:
+            scores, problem = library.scores(group), None
+        except LibraryError as error:
+            scores, problem = None, str(error)
+        lists = linked_lists()
+        known = json.dumps([group["id"], group["version"], g.member["role"], scores, problem, lists], sort_keys=True)
+        tag, rest = hashlib.sha256(known.encode()).hexdigest()[:24], None
+        if tag != request.args.get("tag"):
+            rest = {"group": {"id": group["id"], "name": group["name"], "plan": group["plan"], "me": g.member["id"],
+                              "role": g.member["role"], "members": store.members(group["id"]),
+                              **({"join_code": group["join_code"]} if g.member["role"] == LEADER else {})},
+                    "scores": scores, "problem": problem, "setlists": store.setlists(group["id"]), "linked": lists}
+        return jsonify({"marks": marks, "next": seq, "more": more, "tag": tag, "rest": rest})
 
     @bp.get("/scores/<string:score_id>/file")
     @member_only
     def score_file(score_id):
-        opened = library.open(g.member["group_id"], score_id)
+        try:
+            opened = library.open(store.get_group(g.member["group_id"]), score_id)
+        except LibraryError as error:
+            return _error("no_library", str(error), 503)
         if opened is None:
             return _error("no_score", "This score isn't in the group's folder any more.", 404)
-        f, edition = opened
-        response = send_file(f, mimetype="application/pdf", etag=edition, conditional=True, max_age=0)
-        response.headers["X-Edition"] = edition
+        f, edition, size = opened
+        # sent piece by piece and without a Content-Length, because Cloud Run refuses a whole answer over 32 MB. The
+        # app checks what arrived against X-Size
+        response = Response(iter(lambda: f.read(256 * 1024), b""), mimetype="application/pdf",
+                            headers={"X-Edition": edition, "X-Size": str(size), "Cache-Control": "no-store"})
+        response.call_on_close(f.close)
         return response
-
-    #every change after `since`, oldest first. `next` is what to pass as `since` next time; `more` means ask at once
-    @bp.get("/marks")
-    @member_only
-    def get_marks():
-        since = request.args.get("since", 0, type=int)
-        marks, seq, more = store.marks_since(g.member["group_id"], since)
-        return jsonify({"marks": marks, "next": seq, "more": more})
 
     #body: {marks: [...]}. Answers {refused: {id: reason}}; every mark not named there is stored
     @bp.post("/marks")
@@ -132,12 +170,34 @@ def group_blueprint(store, library, who):
         marks = (request.get_json(silent=True) or {}).get("marks")
         if not isinstance(marks, list) or len(marks) > MAX_BATCH:
             return _error("bad_request", f"Send a list of up to {MAX_BATCH} marks.", 400)
-        refused = {}
+        refused, good = {}, []
         for sent in marks:
             mark, reason = check_mark(sent)
-            reason = reason or store.put_mark(g.member, mark)
-            if reason:
+            if mark:
+                good.append(mark)
+            else:
                 refused[str(sent.get("id") if isinstance(sent, dict) else sent)[:64]] = reason
+        refused.update(store.put_marks(g.member, good) if good else {})
         return jsonify({"refused": refused})
+
+    #body: {base, name, items}. 409 with the setlist as it is now (or null) if someone else changed or deleted it
+    @bp.put("/setlists/<string:setlist_id>")
+    @member_only
+    def put_setlist(setlist_id):
+        body = request.get_json(silent=True)
+        body = body if isinstance(body, dict) else {}
+        name, items = body.get("name"), check_items(body.get("items"))
+        if not ID.fullmatch(setlist_id) or not isinstance(name, str) or not 0 < len(name.strip()) <= 80 \
+                or items is None or not _whole(body.get("base"), 0, MAX_REV):
+            return _error("bad_setlist", "This setlist couldn't be read.", 400)
+        now, taken = store.put_setlist(g.member, setlist_id, body["base"], name.strip(), items)
+        return jsonify({"setlist": now}), 200 if taken else 409
+
+    @bp.delete("/setlists/<string:setlist_id>")
+    @member_only
+    def delete_setlist(setlist_id):
+        if not store.delete_setlist(g.member, setlist_id):
+            return _error("not_yours", "Only the person who made this setlist, or the leader, can delete it.", 403)
+        return jsonify({})
 
     return bp
